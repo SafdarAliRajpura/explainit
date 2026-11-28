@@ -2,22 +2,20 @@ import os
 import asyncio
 from collections import OrderedDict
 import uuid
-import shutil
 import re
 import time
 import json
-import random
 import textwrap
-import requests
 import httpx
 import urllib.parse
 import urllib.request
 import threading
+import html
+import secrets
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 import xml.etree.ElementTree as ET
-from PIL import Image, ImageDraw
-from fastapi.responses import RedirectResponse, HTMLResponse
-from urllib.parse import quote
+from PIL import Image
+from fastapi.responses import RedirectResponse, HTMLResponse, JSONResponse
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from ingest import extract_text_from_file, build_vector_store
@@ -31,36 +29,10 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 
 load_dotenv()
 
-def create_fallback_card(topic: str, panel_num: int, caption: str, output_path: str):
-    """
-    Renders an editorial dark-themed visual card with amber accents and
-    topic/caption typography so panels always display beautiful, relevant content
-    even if an upstream image API is blocked or rate-limited.
-    """
-    img = Image.new('RGB', (1024, 1024), color='#15171A')
-    draw = ImageDraw.Draw(img)
-    # Subtle inner border
-    draw.rectangle([(32, 32), (992, 992)], outline='#262930', width=2)
-    # Amber badge
-    draw.rounded_rectangle([(80, 80), (340, 134)], radius=27, fill='#262930', outline='#E8A33D', width=2)
-    draw.text((105, 98), f'PANEL {panel_num} OF 3', fill='#E8A33D')
-    # Topic label
-    draw.text((80, 180), topic.upper(), fill='#8B8D93')
-    # Decorative conceptual rings
-    draw.ellipse([(412, 360), (612, 560)], outline='#E8A33D', width=4)
-    draw.ellipse([(442, 390), (582, 530)], outline='#262930', width=2)
-    draw.ellipse([(492, 440), (532, 480)], fill='#E8A33D')
-    # Caption excerpt
-    wrapped = textwrap.fill(caption, width=54)
-    draw.text((80, 720), wrapped, fill='#F2F1ED')
-    img.save(output_path)
-
-
-
 def cleanup_old_images(directory: str = "data/images", max_age_seconds: int = 86400, max_files: int = 150):
     """
-    Safely prunes session-scoped images older than max_age_seconds or when total files exceed max_files.
-    Preserves default panel_*.svg/png pointers.
+    Prunes generated images older than max_age_seconds, and the oldest ones when there
+    are more than max_files.
     """
     try:
         if not os.path.exists(directory):
@@ -68,8 +40,6 @@ def cleanup_old_images(directory: str = "data/images", max_age_seconds: int = 86
         now = time.time()
         files = []
         for fname in os.listdir(directory):
-            if fname.startswith("panel_"):
-                continue  # Keep legacy/latest pointers
             fpath = os.path.join(directory, fname)
             if os.path.isfile(fpath):
                 files.append((fpath, os.path.getmtime(fpath)))
@@ -127,6 +97,10 @@ async def add_cache_control_headers(request, call_next):
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
+        # Generated SVGs are images, never documents: block scripts and remote loads
+        # even if one is opened directly in a browser tab.
+        response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox"
+        response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 app.add_middleware(
@@ -164,6 +138,8 @@ def get_embeddings():
 ACTIVE_MODELS = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
 active_models_lock = threading.Lock()
 
+LLM_CALL_TIMEOUT_SEC = 25
+
 _chat_model_cache = {}
 _chat_model_cache_lock = threading.Lock()
 
@@ -172,7 +148,15 @@ def _get_chat_model(model_name: str, temperature: float = 0.4):
     key = (model_name, temperature)
     with _chat_model_cache_lock:
         if key not in _chat_model_cache:
-            _chat_model_cache[key] = ChatGoogleGenerativeAI(model=model_name, temperature=temperature)
+            # Bound each HTTP call and disable the client's own retry loop (default: 6 retries,
+            # no timeout). Failover and retries are handled by invoke_llm_with_retry, so a
+            # call abandoned by the hard timeout can't keep retrying in the background.
+            _chat_model_cache[key] = ChatGoogleGenerativeAI(
+                model=model_name,
+                temperature=temperature,
+                timeout=LLM_CALL_TIMEOUT_SEC - 2,
+                max_retries=0,
+            )
         return _chat_model_cache[key]
 
 def _call_model_single(model_name: str, prompt: str):
@@ -204,12 +188,11 @@ def invoke_with_hard_timeout(func, args, timeout_sec=25):
         raise err[0]
     return res[0]
 
-def invoke_llm_with_retry(prompt: str, max_retries: int = 2, timeout_per_call: int = 25):
+def invoke_llm_with_retry(prompt: str, max_retries: int = 2, timeout_per_call: int = LLM_CALL_TIMEOUT_SEC):
     """
-    Invokes Google Gemini with guaranteed daemon hard timeout and instant failover across healthy models.
-    Prioritizes gemini-3.5-flash for fastest response times.
+    Invokes Google Gemini with a hard timeout per call and failover across ACTIVE_MODELS.
+    The model that last answered successfully is tried first.
     """
-    global ACTIVE_MODELS
     last_error = None
 
     with active_models_lock:
@@ -785,7 +768,6 @@ def detect_layout_archetype(topic: str, caption: str, panel_num: int, prim: str,
 STYLE_CONFIGS = {
     "comic": {
         "name": "Classic Comic",
-        "diffusion_suffix": ", classic comic book art, bold dynamic ink lineart, vibrant flat halftone colors, retro graphic novel aesthetic, pop-art crosshatching, dramatic panel lighting, no text, no watermark, no logos",
         "svg_bg": "#181412",
         "card_bg": "#251D19",
         "sub_bg": "#14100E",
@@ -802,7 +784,6 @@ STYLE_CONFIGS = {
     },
     "blueprint": {
         "name": "Technical Blueprint",
-        "diffusion_suffix": ", technical engineering blueprint style, deep cyan and navy monochrome schematic, clean grid lines, isometric architectural draft aesthetic, subtle chalkboard texture, precision instrumentation, no text, no watermark, no logos",
         "svg_bg": "#0B192C",
         "card_bg": "#0F2644",
         "sub_bg": "#071424",
@@ -823,7 +804,6 @@ STYLE_CONFIGS = {
     },
     "watercolor": {
         "name": "Editorial Watercolor",
-        "diffusion_suffix": ", modern editorial watercolor illustration, soft pigment washes, delicate textured cotton paper, elegant organic brush strokes, muted contemporary palette, high-end science journal cover art, soft natural daylight, no text, no watermark, no logos",
         "svg_bg": "#1C1917",
         "card_bg": "#2A221E",
         "sub_bg": "#171412",
@@ -845,7 +825,6 @@ STYLE_CONFIGS = {
     },
     "cyberpunk": {
         "name": "Retro Cyberpunk",
-        "diffusion_suffix": ", retro cyberpunk style, dark synthwave noir, glowing neon cyan and hot magenta rim lighting, dark reflective rainy textures, 80s futuristic HUD terminal aesthetic, high contrast, cinematic atmosphere, no text, no watermark, no logos",
         "svg_bg": "#0A0A10",
         "card_bg": "#141322",
         "sub_bg": "#08080E",
@@ -884,9 +863,12 @@ def build_fallback_svg(topic: str, panel_num: int, caption: str, style: str = "c
     accent = style_cfg["accent"]
     text_col = style_cfg["text"]
 
-    clean_topic = topic.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    clean_caption = caption.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    wrapped_lines = textwrap.wrap(clean_caption, width=46)[:4]
+    def xml_escape(text: str) -> str:
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    clean_topic = xml_escape(topic)
+    # Wrap before escaping so textwrap can't split an entity such as "&amp;" across lines.
+    wrapped_lines = [xml_escape(line) for line in textwrap.wrap(caption, width=46)[:4]]
     caption_tspan = "".join(f'<tspan x="80" dy="24">{line}</tspan>' for line in wrapped_lines)
 
     if style == "blueprint":
@@ -1029,6 +1011,56 @@ def build_fallback_svg(topic: str, panel_num: int, caption: str, style: str = "c
   </text>
 </svg>"""
 
+SVG_NS = "http://www.w3.org/2000/svg"
+XLINK_NS = "http://www.w3.org/1999/xlink"
+ET.register_namespace("", SVG_NS)
+ET.register_namespace("xlink", XLINK_NS)
+
+# Elements that can run script, embed other documents or pull in remote content.
+_SVG_BLOCKED_TAGS = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video",
+                     "handler", "listener", "set", "animate", "animatemotion", "animatetransform"}
+_SVG_UNSAFE_CSS = re.compile(r"(@import|expression\s*\(|javascript:|url\(\s*['\"]?\s*(?!#))", re.IGNORECASE)
+
+
+def strip_active_svg_content(svg_content: str) -> str:
+    """
+    Removes anything in LLM-written SVG that could execute or load remote content
+    if the file is opened directly from /images: scripts, foreignObject, event
+    handlers (on*), and href / CSS url() values that are not local "#id" references.
+    Raises ET.ParseError if the markup is not valid XML.
+    """
+    root = ET.fromstring(svg_content)
+
+    def local(name: str) -> str:
+        return name.rsplit("}", 1)[-1].lower()
+
+    def clean(elem):
+        for child in list(elem):
+            if not isinstance(child.tag, str) or local(child.tag) in _SVG_BLOCKED_TAGS:
+                elem.remove(child)
+                continue
+            clean(child)
+        for attr in list(elem.attrib):
+            name = local(attr)
+            value = elem.attrib[attr]
+            if name.startswith("on"):
+                del elem.attrib[attr]
+            elif name == "href" and not value.strip().startswith("#"):
+                del elem.attrib[attr]
+            elif _SVG_UNSAFE_CSS.search(value):
+                del elem.attrib[attr]
+        if isinstance(elem.tag, str) and local(elem.tag) == "style" and elem.text:
+            css = re.sub(r"@import[^;]*;?", "", elem.text, flags=re.IGNORECASE)
+            css = re.sub(r"url\(\s*['\"]?\s*(?!#)[^)]*\)", "none", css, flags=re.IGNORECASE)
+            css = re.sub(r"(expression\s*\(|javascript:)", "", css, flags=re.IGNORECASE)
+            elem.text = css
+
+    if local(root.tag) != "svg":
+        raise ET.ParseError("Root element is not <svg>")
+    clean(root)
+    return ET.tostring(root, encoding="unicode")
+
+
 def sanitize_and_validate_svg(raw: str, topic: str, panel_num: int, caption: str, style: str = "comic") -> str:
     """
     Cleans, normalizes, escapes, and validates SVG XML markup.
@@ -1092,19 +1124,16 @@ def sanitize_and_validate_svg(raw: str, topic: str, panel_num: int, caption: str
         flags=re.IGNORECASE
     )
 
-    # 4. In-Memory XML Validation Pass
+    # 8. XML validation + removal of active content (scripts, handlers, external refs)
     try:
-        ET.fromstring(svg_content)
-        return svg_content
+        return strip_active_svg_content(svg_content)
     except Exception as err:
         print(f"[SVG Sanitizer] XML parse error in Panel {panel_num}: {err}. Attempting automated repair...", flush=True)
 
         # Attempt recovery if unclosed tag
         try:
             if not svg_content.strip().endswith("</svg>"):
-                repaired = svg_content + "</svg>"
-                ET.fromstring(repaired)
-                return repaired
+                return strip_active_svg_content(svg_content + "</svg>")
         except Exception:
             pass
 
@@ -1211,8 +1240,59 @@ STRICT XML FORMAT:
             f.write(fallback_svg)
         return True
 
-STYLE_SUFFIX = STYLE_CONFIGS["comic"]["diffusion_suffix"]
-GROUNDING_THRESHOLD = 1.0
+GROUNDING_THRESHOLD = 1.0  # max FAISS L2 distance for a chunk to count as relevant
+FAISS_INDEX_DIR = "data/faiss_index"
+VERIFIED_SOURCE_TYPES = {"local_document", "wikipedia"}
+
+_vector_store = None
+_vector_store_loaded = False
+_vector_store_lock = threading.Lock()
+_upload_lock = asyncio.Lock()
+
+
+def get_vector_store():
+    """Returns the active FAISS store, loading it from disk once. Uploads swap it in memory."""
+    global _vector_store, _vector_store_loaded
+    with _vector_store_lock:
+        if not _vector_store_loaded:
+            _vector_store_loaded = True
+            if os.path.exists(FAISS_INDEX_DIR):
+                try:
+                    # The index is only ever written by this server (ingest.build_vector_store).
+                    _vector_store = FAISS.load_local(FAISS_INDEX_DIR, get_embeddings(), allow_dangerous_deserialization=True)
+                except Exception as e:
+                    print(f"[FAISS] Could not load {FAISS_INDEX_DIR}: {e}", flush=True)
+        return _vector_store
+
+
+def set_vector_store(store):
+    global _vector_store, _vector_store_loaded
+    with _vector_store_lock:
+        _vector_store = store
+        _vector_store_loaded = True
+
+
+def parse_llm_json(raw) -> Any:
+    """Parses a JSON object from an LLM reply, tolerating ```json fences and text blocks."""
+    if isinstance(raw, list):
+        raw = "".join(b["text"] for b in raw if isinstance(b, dict) and b.get("type") == "text")
+    text = str(raw).strip()
+    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
+    if fence:
+        text = fence.group(1).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start, end = text.find("{"), text.rfind("}")
+        if start != -1 and end > start:
+            return json.loads(text[start:end + 1])
+        raise
+
+
+def wikipedia_user_agent() -> str:
+    # Wikimedia asks API clients to identify themselves with a way to contact them.
+    contact = os.environ.get("WIKIPEDIA_CONTACT", "").strip()
+    return f"ExplainIT/1.0 ({contact})" if contact else "ExplainIT/1.0 (self-hosted educational app)"
 
 LINKEDIN_CLIENT_ID = os.environ.get("LINKEDIN_CLIENT_ID", "")
 LINKEDIN_CLIENT_SECRET = os.environ.get("LINKEDIN_CLIENT_SECRET", "")
@@ -1258,116 +1338,187 @@ def read_root():
     return {"status": "ExplainIT backend is alive"}
 
 
+# ── LinkedIn OAuth ───────────────────────────────────────────────────────────
+# ExplainIT runs locally for one person, so a single LinkedIn connection is stored
+# in data/linkedin_session.json. It is not a multi-user login system.
+
+OAUTH_STATE_TTL_SEC = 600
+_oauth_states: Dict[str, float] = {}
+_oauth_states_lock = threading.Lock()
+
+CLIENT_HEADER_NAME = "X-ExplainIT-Client"
+CLIENT_HEADER_VALUE = "web"
+SESSION_IMAGE_NAME = re.compile(r"^\d+_[0-9a-f]{6}_panel_[1-3]$")
+MAX_CAROUSEL_BYTES = 20 * 1024 * 1024
+
+
+def require_app_client(request: Request):
+    """
+    CSRF guard for endpoints that publish to LinkedIn. A cross-site form or <img>
+    cannot attach a custom header, and a cross-origin fetch() that does must first
+    pass the CORS preflight, which only the local frontend origins pass.
+    """
+    if request.headers.get(CLIENT_HEADER_NAME) != CLIENT_HEADER_VALUE:
+        raise HTTPException(status_code=403, detail="Missing or invalid client header.")
+
+
+def linkedin_popup_page(title: str, message: str, ok: bool) -> HTMLResponse:
+    color = "#E8A33D" if ok else "#F87171"
+    close_script = "<script>setTimeout(function(){window.close();}, 800);</script>" if ok else ""
+    return HTMLResponse(f"""
+        <html><body style="font-family: system-ui, sans-serif; text-align: center; padding-top: 50px; background: #0F1117; color: #F2F1ED;">
+        <div style="max-width: 420px; margin: auto; padding: 24px; border: 1px solid #262930; border-radius: 12px; background: #15171A;">
+            <h3 style="color: {color}; margin-top: 0;">{html.escape(title)}</h3>
+            <p style="color: #8B8D93; font-size: 14px; line-height: 1.5;">{html.escape(message)}</p>
+            <button onclick="window.close()" style="background: #262930; color: #F2F1ED; border: 1px solid #3E434D; padding: 10px 20px; border-radius: 8px; font-weight: 600; cursor: pointer; margin-top: 12px;">Close Window</button>
+        </div>
+        {close_script}
+        </body></html>
+    """, status_code=200 if ok else 400)
+
+
+def linkedin_connection():
+    """Returns (access_token, person_urn) if a usable, unexpired connection exists."""
+    token = linkedin_session.get("access_token")
+    urn = linkedin_session.get("person_urn")
+    expires_at = linkedin_session.get("expires_at")
+    if not token or not urn:
+        return None
+    if expires_at and time.time() >= expires_at:
+        return None
+    return token, urn
+
+
 @app.get("/auth/linkedin/login")
 def linkedin_login():
     if not LINKEDIN_CLIENT_ID or not LINKEDIN_CLIENT_SECRET:
-        return HTMLResponse("""
-            <html><body style="font-family: system-ui, sans-serif; text-align: center; padding-top: 50px; background: #0F1117; color: #F2F1ED;">
-            <div style="max-width: 420px; margin: auto; padding: 24px; border: 1px solid #262930; border-radius: 12px; background: #15171A;">
-                <h3 style="color: #E8A33D; margin-top: 0;">LinkedIn Integration Not Configured</h3>
-                <p style="color: #8B8D93; font-size: 14px; line-height: 1.5;">LINKEDIN_CLIENT_ID or LINKEDIN_CLIENT_SECRET is missing from your .env environment file. Please configure your LinkedIn developer app keys to enable direct publishing.</p>
-                <button onclick="window.close()" style="background: #262930; color: #F2F1ED; border: 1px solid #3E434D; padding: 10px 20px; border-radius: 8px; font-weight: 600; cursor: pointer; margin-top: 12px;">Close Window</button>
-            </div>
-            </body></html>
-        """, status_code=200)
+        return linkedin_popup_page(
+            "LinkedIn Integration Not Configured",
+            "LINKEDIN_CLIENT_ID or LINKEDIN_CLIENT_SECRET is missing from your .env file. "
+            "Configure your LinkedIn developer app keys to enable direct publishing.",
+            ok=False,
+        )
+
+    state = secrets.token_urlsafe(24)
+    now = time.time()
+    with _oauth_states_lock:
+        for key in [k for k, exp in _oauth_states.items() if exp < now]:
+            del _oauth_states[key]
+        _oauth_states[state] = now + OAUTH_STATE_TTL_SEC
 
     params = {
         "response_type": "code",
         "client_id": LINKEDIN_CLIENT_ID,
         "redirect_uri": LINKEDIN_REDIRECT_URI,
         "scope": "openid profile w_member_social",
+        "state": state,
     }
     auth_url = "https://www.linkedin.com/oauth/v2/authorization?" + urllib.parse.urlencode(params)
     return RedirectResponse(auth_url)
 
 
 @app.get("/auth/linkedin/callback")
-async def linkedin_callback(code: str):
-    async with httpx.AsyncClient() as client:
-        token_response = await client.post(
-            "https://www.linkedin.com/oauth/v2/accessToken",
-            data={
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": LINKEDIN_REDIRECT_URI,
-                "client_id": LINKEDIN_CLIENT_ID,
-                "client_secret": LINKEDIN_CLIENT_SECRET,
-            },
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-        )
-        token_data = token_response.json()
+async def linkedin_callback(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+    error_description: Optional[str] = None,
+):
+    # The state must be one this server issued in /auth/linkedin/login (login-CSRF protection).
+    with _oauth_states_lock:
+        expiry = _oauth_states.pop(state, None) if state else None
+    if expiry is None or expiry < time.time():
+        return linkedin_popup_page("LinkedIn Login Failed", "This login link is invalid or has expired. Please try connecting again.", ok=False)
 
-        if "access_token" not in token_data:
-            return HTMLResponse(f"<html><body><p>Login failed: {token_data}</p></body></html>")
+    if error or not code:
+        reason = error_description or error or "No authorization code was returned."
+        return linkedin_popup_page("LinkedIn Login Cancelled", reason, ok=False)
 
-        access_token = token_data["access_token"]
-        linkedin_session["access_token"] = access_token
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            token_response = await client.post(
+                "https://www.linkedin.com/oauth/v2/accessToken",
+                data={
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": LINKEDIN_REDIRECT_URI,
+                    "client_id": LINKEDIN_CLIENT_ID,
+                    "client_secret": LINKEDIN_CLIENT_SECRET,
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            token_data = token_response.json()
+            access_token = token_data.get("access_token")
+            if token_response.status_code != 200 or not access_token:
+                reason = token_data.get("error_description") or token_data.get("error") or f"HTTP {token_response.status_code}"
+                print(f"[LinkedIn OAuth] Token exchange failed: {reason}", flush=True)
+                return linkedin_popup_page("LinkedIn Login Failed", f"Token exchange failed: {reason}", ok=False)
 
-        userinfo_response = await client.get(
-            "https://api.linkedin.com/v2/userinfo",
-            headers={"Authorization": f"Bearer {access_token}"},
-        )
-        userinfo = userinfo_response.json()
-        linkedin_session["person_urn"] = f"urn:li:person:{userinfo['sub']}"
-        linkedin_session["name"] = userinfo.get("name")
-        save_linkedin_session(linkedin_session)
+            userinfo_response = await client.get(
+                "https://api.linkedin.com/v2/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            userinfo = userinfo_response.json()
+            if userinfo_response.status_code != 200 or not userinfo.get("sub"):
+                print(f"[LinkedIn OAuth] userinfo failed: HTTP {userinfo_response.status_code}", flush=True)
+                return linkedin_popup_page("LinkedIn Login Failed", "Could not read your LinkedIn profile.", ok=False)
+    except (httpx.HTTPError, ValueError) as e:
+        print(f"[LinkedIn OAuth] Network/parse error: {e}", flush=True)
+        return linkedin_popup_page("LinkedIn Login Failed", "Could not reach LinkedIn. Please try again.", ok=False)
 
-    # This runs inside a popup window opened by the frontend — close it automatically
-    # once the login succeeds, so the user lands back in the app, not on a raw JSON page.
-    return HTMLResponse("""
-        <html><body style="font-family: sans-serif; text-align: center; padding-top: 40px;">
-        <p>LinkedIn connected. This window will close automatically...</p>
-        <script>window.close();</script>
-        </body></html>
-    """)
+    # Only store the connection once every step has succeeded.
+    expires_in = token_data.get("expires_in")
+    linkedin_session.clear()
+    linkedin_session.update({
+        "access_token": access_token,
+        "person_urn": f"urn:li:person:{userinfo['sub']}",
+        "name": userinfo.get("name"),
+        "expires_at": time.time() + int(expires_in) if expires_in else None,
+    })
+    save_linkedin_session(linkedin_session)
+
+    # This page runs in the popup the frontend opened; it closes itself.
+    return linkedin_popup_page("LinkedIn Connected", "This window will close automatically.", ok=True)
 
 
 @app.get("/auth/linkedin/status")
 def linkedin_status():
     if not LINKEDIN_CLIENT_ID or not LINKEDIN_CLIENT_SECRET:
         return {"connected": False, "configured": False}
-    if linkedin_session.get("access_token"):
+    if linkedin_connection():
         return {"connected": True, "configured": True, "name": linkedin_session.get("name")}
     return {"connected": False, "configured": True}
 
 
+class PostPanelRequest(BaseModel):
+    panel_number: int
+    caption: str
+    image_filename: Optional[str] = None
+
+
 @app.post("/linkedin/post-panel")
-async def post_panel_to_linkedin(panel_number: int, caption: str, image_filename: Optional[str] = None):
+async def post_panel_to_linkedin(body: PostPanelRequest, request: Request):
+    require_app_client(request)
+    panel_number, caption = body.panel_number, body.caption
     print(f"[LinkedIn Post] Initiating post for panel {panel_number}...", flush=True)
-    if not linkedin_session["access_token"]:
-        print("[LinkedIn Post] Error: Not connected to LinkedIn yet.", flush=True)
-        return {"success": False, "message": "Not connected to LinkedIn yet. Please connect your LinkedIn account first."}
+    connection = linkedin_connection()
+    if not connection:
+        return JSONResponse(status_code=401, content={"success": False, "message": "Not connected to LinkedIn. Please connect your LinkedIn account first."})
+    access_token, person_urn = connection
 
-    access_token = linkedin_session["access_token"]
-    person_urn = linkedin_session["person_urn"]
-
-    if image_filename:
-        clean_name = os.path.basename(image_filename).split("?")[0]
-        base_name = os.path.splitext(clean_name)[0]
-        image_path = f"data/images/{base_name}.png"
-        svg_path = f"data/images/{base_name}.svg"
-    else:
-        image_path = f"data/images/panel_{panel_number}.png"
-        svg_path = f"data/images/panel_{panel_number}.svg"
-
-    # Fallback to standard panel if specific session file not found
-    if not os.path.exists(image_path) and not os.path.exists(svg_path):
-        image_path = f"data/images/panel_{panel_number}.png"
-        svg_path = f"data/images/panel_{panel_number}.svg"
-
-    # Auto-rasterize SVG to PNG if PNG doesn't exist
-    if not os.path.exists(image_path) and os.path.exists(svg_path):
-        print(f"[LinkedIn Post] Auto-rasterizing {svg_path} -> {image_path}...", flush=True)
-        convert_svg_to_png(svg_path, image_path)
-
-    # Fallback card if neither exists
-    if not os.path.exists(image_path):
-        print(f"[LinkedIn Post] Generating editorial card for panel {panel_number}...", flush=True)
-        create_fallback_card("Explained", panel_number, caption, image_path)
+    # Only ever post the image that belongs to this comic: no shared/"latest" files, no placeholder card.
+    base_name = os.path.splitext(os.path.basename(body.image_filename or "").split("?")[0])[0]
+    if not SESSION_IMAGE_NAME.match(base_name):
+        return JSONResponse(status_code=400, content={"success": False, "message": "Missing or invalid panel image reference."})
+    image_path = f"data/images/{base_name}.png"
+    svg_path = f"data/images/{base_name}.svg"
 
     if not os.path.exists(image_path):
-        print(f"[LinkedIn Post] Error: Image file could not be prepared for panel {panel_number}.", flush=True)
-        return {"success": False, "message": f"No image found for panel {panel_number}."}
+        if not os.path.exists(svg_path):
+            return JSONResponse(status_code=404, content={"success": False, "message": "This panel's image has expired. Please generate the explainer again."})
+        print(f"[LinkedIn Post] Rasterizing {svg_path} -> {image_path}...", flush=True)
+        if not await asyncio.to_thread(convert_svg_to_png, svg_path, image_path):
+            return JSONResponse(status_code=500, content={"success": False, "message": "Could not convert the panel to PNG. Check that resvg-py is installed."})
 
     headers = {
         "Authorization": f"Bearer {access_token}",
@@ -1375,7 +1526,7 @@ async def post_panel_to_linkedin(panel_number: int, caption: str, image_filename
         "X-Restli-Protocol-Version": "2.0.0",
     }
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=60.0) as client:
         # Step 1: Register Upload
         register_response = await client.post(
             "https://api.linkedin.com/v2/assets?action=registerUpload",
@@ -1394,7 +1545,7 @@ async def post_panel_to_linkedin(panel_number: int, caption: str, image_filename
 
         if "value" not in register_data:
             print(f"[LinkedIn Post] Failed to register upload: {register_data}", flush=True)
-            return {"success": False, "message": "Failed to register upload with LinkedIn", "details": register_data}
+            return JSONResponse(status_code=502, content={"success": False, "message": "Failed to register upload with LinkedIn", "details": register_data})
 
         upload_url = register_data["value"]["uploadMechanism"]["com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest"]["uploadUrl"]
         asset_urn = register_data["value"]["asset"]
@@ -1414,7 +1565,7 @@ async def post_panel_to_linkedin(panel_number: int, caption: str, image_filename
 
         if upload_response.status_code not in (200, 201):
             print(f"[LinkedIn Post] Media upload failed: HTTP {upload_response.status_code} {upload_response.text}", flush=True)
-            return {"success": False, "message": "Image upload to LinkedIn failed", "status": upload_response.status_code}
+            return JSONResponse(status_code=502, content={"success": False, "message": "Image upload to LinkedIn failed", "status": upload_response.status_code})
 
         # Step 3: Create UGC Post
         post_response = await client.post(
@@ -1443,30 +1594,43 @@ async def post_panel_to_linkedin(panel_number: int, caption: str, image_filename
 
         if post_response.status_code not in (200, 201):
             print(f"[LinkedIn Post] UGC Post creation failed: HTTP {post_response.status_code} {post_response.text}", flush=True)
-            return {"success": False, "message": "Post creation failed", "status": post_response.status_code, "details": post_response.text}
+            return JSONResponse(status_code=502, content={"success": False, "message": "Post creation failed", "status": post_response.status_code, "details": post_response.text})
 
     print(f"[LinkedIn Post] Panel {panel_number} posted to LinkedIn successfully!", flush=True)
     return {"success": True, "message": "Posted to LinkedIn successfully."}
 
 
+async def read_upload_limited(file: UploadFile, max_bytes: int) -> bytes:
+    """Reads an upload in chunks and stops as soon as it exceeds max_bytes."""
+    chunks, total = [], 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail=f"File is too large. Maximum size is {max_bytes // (1024 * 1024)} MB.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
 
 @app.post("/linkedin/post-carousel")
 async def post_carousel_to_linkedin(
+    request: Request,
     file: UploadFile = File(...),
     commentary: str = Form(""),
     title: str = Form("ExplainIT Visual Carousel")
 ):
+    require_app_client(request)
     print(f"[LinkedIn Carousel] Initiating carousel post: '{title}'...", flush=True)
-    if not linkedin_session.get("access_token") or not linkedin_session.get("person_urn"):
-        print("[LinkedIn Carousel] Error: Not connected to LinkedIn.", flush=True)
-        return {"success": False, "message": "Not connected to LinkedIn yet. Please connect your LinkedIn account first."}
+    connection = linkedin_connection()
+    if not connection:
+        return JSONResponse(status_code=401, content={"success": False, "message": "Not connected to LinkedIn. Please connect your LinkedIn account first."})
+    access_token, person_urn = connection
 
-    access_token = linkedin_session["access_token"]
-    person_urn = linkedin_session["person_urn"]
-
-    pdf_bytes = await file.read()
-    if not pdf_bytes or len(pdf_bytes) < 100:
-        return {"success": False, "message": "Invalid or empty PDF document provided."}
+    pdf_bytes = await read_upload_limited(file, MAX_CAROUSEL_BYTES)
+    if len(pdf_bytes) < 100 or not pdf_bytes.startswith(b"%PDF"):
+        return JSONResponse(status_code=400, content={"success": False, "message": "Invalid or empty PDF document provided."})
 
     headers = {
         "Authorization": f"Bearer {access_token}",
@@ -1488,7 +1652,7 @@ async def post_carousel_to_linkedin(
         )
         if init_response.status_code not in (200, 201):
             print(f"[LinkedIn Carousel] Init upload failed: {init_response.status_code} {init_response.text}", flush=True)
-            return {"success": False, "message": "LinkedIn failed to initialize document upload.", "details": init_response.text}
+            return JSONResponse(status_code=502, content={"success": False, "message": "LinkedIn failed to initialize document upload.", "details": init_response.text})
 
         init_data = init_response.json()
         upload_val = init_data.get("value", {})
@@ -1496,7 +1660,7 @@ async def post_carousel_to_linkedin(
         doc_urn = upload_val.get("document")
 
         if not upload_url or not doc_urn:
-            return {"success": False, "message": "Malformed upload response from LinkedIn.", "details": init_data}
+            return JSONResponse(status_code=502, content={"success": False, "message": "Malformed upload response from LinkedIn.", "details": init_data})
 
         # Step 2: Upload Binary PDF
         upload_headers = {
@@ -1506,7 +1670,7 @@ async def post_carousel_to_linkedin(
         upload_response = await client.put(upload_url, headers=upload_headers, content=pdf_bytes)
         if upload_response.status_code not in (200, 201):
             print(f"[LinkedIn Carousel] Binary PDF upload failed: {upload_response.status_code} {upload_response.text}", flush=True)
-            return {"success": False, "message": "Failed to upload document binary to LinkedIn.", "status": upload_response.status_code}
+            return JSONResponse(status_code=502, content={"success": False, "message": "Failed to upload document binary to LinkedIn.", "status": upload_response.status_code})
 
         # Step 3: Create Document Post
         clean_commentary = commentary.strip() if commentary else title
@@ -1536,7 +1700,7 @@ async def post_carousel_to_linkedin(
 
         if post_response.status_code not in (200, 201):
             print(f"[LinkedIn Carousel] Create post failed: {post_response.status_code} {post_response.text}", flush=True)
-            return {"success": False, "message": "Failed to publish carousel post to LinkedIn feed.", "status": post_response.status_code, "details": post_response.text}
+            return JSONResponse(status_code=502, content={"success": False, "message": "Failed to publish carousel post to LinkedIn feed.", "status": post_response.status_code, "details": post_response.text})
 
         post_urn = post_response.headers.get("x-restli-id", "")
         print(f"[LinkedIn Carousel] Successfully published carousel! Post URN: {post_urn}", flush=True)
@@ -1547,6 +1711,8 @@ async def post_carousel_to_linkedin(
 class LinkedInCopyRequest(BaseModel):
     topic: str
     panels: list = []
+    target_language: Optional[str] = "English"
+    target_code: Optional[str] = "en"
 
 @app.post("/generate-linkedin-copy")
 def generate_linkedin_copy(request: LinkedInCopyRequest):
@@ -1565,6 +1731,7 @@ REQUIREMENTS:
 2. Bullets: 3 concise, punchy bullet points summarizing the 3 steps with an emoji each.
 3. CTA: Friendly call to action telling the reader to swipe through the carousel PDF and save the post.
 4. Hashtags: 4-5 relevant industry/topic hashtags (including #ExplainIT).
+{f"5. Write the hook, takeaways and CTA in {request.target_language} (language code: {request.target_code}). Hashtags may stay in English." if request.target_language and request.target_language.lower() != "english" else ""}
 
 Return ONLY valid JSON in this exact structure:
 {{
@@ -1580,24 +1747,13 @@ Return ONLY valid JSON in this exact structure:
 """
     try:
         response = invoke_llm_with_retry(prompt)
-        raw = response.content
-        if isinstance(raw, list):
-            raw = "".join([b["text"] for b in raw if isinstance(b, dict) and b.get("type") == "text"])
-        cleaned = str(raw).strip().strip("```json").strip("```").strip()
-        data = json.loads(cleaned)
+        data = parse_llm_json(response.content)
+        if not isinstance(data, dict) or not data.get("hook"):
+            raise ValueError("LLM reply is missing the 'hook' field")
         return data
     except Exception as e:
-        print(f"[LinkedIn Copy] Fallback triggered: {e}", flush=True)
-        return {
-            "hook": f"Visual breakdown: How {topic} really works in 3 clear steps: 👇",
-            "takeaways": [
-                f"Step {p.get('panel_number', i+1)}: {p.get('caption', '')}" for i, p in enumerate(request.panels)
-            ],
-            "cta": "Swipe through the carousel above 👆 to see the full illustrated breakdown! Save 📌 and share with your network.",
-            "hashtags": ["#ExplainIT", "#VisualLearning", "#Infographics", "#Education"]
-        }
-
-
+        print(f"[LinkedIn Copy] Generation failed: {e}", flush=True)
+        raise HTTPException(status_code=503, detail="Could not generate the LinkedIn post copy right now. Please try again.")
 
 
 class PanelQuestionRequest(BaseModel):
@@ -1618,18 +1774,21 @@ def ask_panel(request: PanelQuestionRequest):
     panel_caption = request.panel_caption.strip()
     question = request.question.strip()
 
-    # Attempt to retrieve grounded context from FAISS vector database if present
-    grounded_context = ""
+    # Use the same grounding as /generate (cached per topic), plus any uploaded-document
+    # chunks that match this specific question.
+    context_parts = []
+    grounding = fetch_universal_grounding(topic)
+    if grounding.get("source_type") in VERIFIED_SOURCE_TYPES:
+        context_parts.append(grounding["context"])
     try:
-        if os.path.exists("data/faiss_index"):
-            vector_store = FAISS.load_local("data/faiss_index", get_embeddings(), allow_dangerous_deserialization=True)
+        vector_store = get_vector_store()
+        if vector_store is not None:
             results = vector_store.similarity_search_with_score(f"{topic} {panel_caption} {question}", k=3)
-            if results:
-                matched_chunks = [doc.page_content for doc, score in results if score <= 1.25]
-                if matched_chunks:
-                    grounded_context = "\n---\n".join(matched_chunks)
+            context_parts += [doc.page_content for doc, score in results
+                              if score <= GROUNDING_THRESHOLD and doc.page_content not in grounding["context"]]
     except Exception as e:
         print(f"[AskPanel] Vector lookup skipped: {e}", flush=True)
+    grounded_context = "\n---\n".join(context_parts)
 
     # Format previous conversation turns if provided
     formatted_history = ""
@@ -1672,68 +1831,62 @@ Return ONLY a valid JSON object with no markdown code fences and no extra text:
 """
     try:
         response = invoke_llm_with_retry(prompt)
-        raw = response.content
-        if isinstance(raw, list):
-            raw = "".join([b["text"] for b in raw if isinstance(b, dict) and b.get("type") == "text"])
-        cleaned = str(raw).strip()
-        if "```json" in cleaned:
-            cleaned = cleaned.split("```json")[1].split("```")[0].strip()
-        elif "```" in cleaned:
-            cleaned = cleaned.split("```")[1].split("```")[0].strip()
-        
-        data = json.loads(cleaned)
+        data = parse_llm_json(response.content)
+        answer = str(data.get("answer", "")).strip()
+        if not answer:
+            raise ValueError("LLM reply has an empty answer")
         followups = data.get("suggested_followups") or data.get("followups") or [
-            f"Can you give me an everyday real-world example of this?",
-            f"What is the most common misconception about this step?",
-            f"How does this mechanism connect to the final outcome?"
+            "Can you give me an everyday real-world example of this?",
+            "What is the most common misconception about this step?",
+            "How does this mechanism connect to the final outcome?"
         ]
         return {
             "success": True,
-            "answer": data.get("answer", "").strip(),
+            "answer": answer,
             "suggested_followups": followups
         }
     except Exception as e:
-        print(f"[AskPanel] Fallback triggered: {e}", flush=True)
-        return {
-            "success": True,
-            "answer": f"### Step {panel_number}: Core Concept\n\nIn this step, **{topic}** focuses on: *\"{panel_caption}\"*.\n\n* **Why this happens:** This stage bridges the initial problem with the subsequent outcome, ensuring each transformation preserves consistency and validity.\n* **Key Takeaway:** Notice how the state changes here — without this specific mechanism, the downstream steps wouldn't hold together.\n\nFeel free to ask for a real-world example or how this connects to the next step!",
-            "suggested_followups": [
-                "Can you give me an everyday real-world example?",
-                "What is the biggest misconception about this step?",
-                "How does this step connect to the final outcome?"
-            ]
-        }
+        print(f"[AskPanel] Tutor answer failed: {e}", flush=True)
+        return JSONResponse(status_code=503, content={
+            "success": False,
+            "error": "The tutor couldn't answer right now. Please try again in a moment."
+        })
 
 
 MAX_UPLOAD_SIZE = 15 * 1024 * 1024  # 15MB maximum safety boundary
 
 @app.post("/upload-source")
 async def upload_source(file: UploadFile = File(...)):
-    if not file.filename.lower().endswith((".txt", ".pdf")):
+    filename = file.filename or ""
+    if not filename.lower().endswith((".txt", ".pdf")):
         return {"success": False, "message": "Only .txt and .pdf files are supported."}
 
-    file_bytes = await file.read()
-    if len(file_bytes) > MAX_UPLOAD_SIZE:
+    try:
+        file_bytes = await read_upload_limited(file, MAX_UPLOAD_SIZE)
+    except HTTPException:
         return {"success": False, "message": "File exceeds maximum size limit (15MB). Please upload a smaller document."}
 
     try:
-        # Offload synchronous CPU-heavy text extraction and FAISS MiniLM embeddings computation
-        # to worker thread pool, preventing event-loop freezing.
-        text = await asyncio.to_thread(extract_text_from_file, file.filename, file_bytes)
-        num_chunks = await asyncio.to_thread(build_vector_store, text, get_embeddings())
+        # One upload at a time: each upload replaces the single active document.
+        async with _upload_lock:
+            # Text extraction and embedding are CPU-heavy, so run them off the event loop.
+            text = await asyncio.to_thread(extract_text_from_file, filename, file_bytes)
+            num_chunks, store = await asyncio.to_thread(build_vector_store, text, get_embeddings(), FAISS_INDEX_DIR)
+            set_vector_store(store)
+            # Topics grounded before this upload must be re-checked against the new document.
+            TOPIC_GROUNDING_CACHE.clear()
     except ValueError as e:
         return {"success": False, "message": str(e)}
     except Exception as e:
-        return {"success": False, "message": f"Something went wrong processing this file: {str(e)}"}
+        print(f"[Upload] Failed to process '{filename}': {e}", flush=True)
+        return {"success": False, "message": "Something went wrong processing this file. Please try another document."}
 
     return {
         "success": True,
-        "filename": file.filename,
+        "filename": filename,
         "chunks_created": num_chunks,
-        "message": f"'{file.filename}' is now the active source document."
+        "message": f"'{filename}' is now the active source document."
     }
-
-
 
 
 class GroundingLRUCache:
@@ -1766,6 +1919,10 @@ class GroundingLRUCache:
             while len(self._cache) > self.capacity:
                 self._cache.popitem(last=False)
 
+    def clear(self):
+        with self._lock:
+            self._cache.clear()
+
     def __contains__(self, key: str) -> bool:
         return self.get(key) is not None
 
@@ -1778,11 +1935,14 @@ TOPIC_GROUNDING_CACHE = GroundingLRUCache(capacity=250, ttl_seconds=86400)
 
 def fetch_universal_grounding(topic: str) -> Dict[str, Any]:
     """
-    Universal Grounding Engine: Guarantees 100% factual grounding for any topic on Earth.
-    1. Checks uploaded notes / local FAISS index first.
-    2. If absent or below similarity threshold, automatically fetches live encyclopedic facts from Wikipedia API.
-    3. Caches in-memory so /generate, /generate-quiz, and /ask-panel share the exact same grounded context.
-    4. Eliminates 'Not enough grounded source material' errors forever.
+    Finds source material for a topic, in this order:
+    1. The uploaded document (in-memory FAISS index), if a chunk is close enough.
+    2. Wikipedia (search + intro extract).
+    3. An LLM-written summary. This is NOT a verified source: source_type is
+       "scientific_synthesis" and the UI must not label it as verified.
+    Results from 1-3 are cached per topic so /generate, /generate-quiz and /ask-panel
+    share the same context; the cache is cleared whenever a new document is uploaded.
+    If everything fails, a minimal stub is returned and NOT cached.
     """
     clean_topic = topic.strip()
     cache_key = clean_topic.lower()
@@ -1790,48 +1950,41 @@ def fetch_universal_grounding(topic: str) -> Dict[str, Any]:
     if cached is not None:
         return cached
 
-    # Step 1: Check local FAISS index if present
+    # Step 1: Uploaded document
     try:
-        if os.path.exists("data/faiss_index"):
-            vector_store = FAISS.load_local("data/faiss_index", get_embeddings(), allow_dangerous_deserialization=True)
+        vector_store = get_vector_store()
+        if vector_store is not None:
             results_with_scores = vector_store.similarity_search_with_score(clean_topic, k=4)
             if results_with_scores and results_with_scores[0][1] <= GROUNDING_THRESHOLD:
                 grounded_context = "\n\n".join([doc.page_content for doc, score in results_with_scores])
                 res = {
                     "context": grounded_context,
-                    "source_title": "Uploaded Document & Local Knowledge Base",
+                    "source_title": "Uploaded Document",
                     "source_url": "",
                     "source_type": "local_document",
-                    "citation_label": "Verified Local Source"
+                    "citation_label": "Your Uploaded Document"
                 }
                 TOPIC_GROUNDING_CACHE.set(cache_key, res)
                 return res
     except Exception as e:
         print(f"[Universal Grounding] Local FAISS index check skipped: {e}", flush=True)
 
-    # Step 2: Live Wikipedia REST & Query API Search
+    # Step 2: Wikipedia
     try:
-        print(f"[Universal Grounding] Querying live encyclopedic knowledge for '{clean_topic}'...", flush=True)
+        print(f"[Universal Grounding] Querying Wikipedia for '{clean_topic}'...", flush=True)
+        headers = {"User-Agent": wikipedia_user_agent()}
         search_url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={urllib.parse.quote(clean_topic)}&utf8=&format=json&srlimit=1"
-        req = urllib.request.Request(
-            search_url,
-            headers={"User-Agent": "ExplainIT-UniversalGroundingBot/1.0 (https://explainit.app; contact@explainit.app)"}
-        )
-        with urllib.request.urlopen(req, timeout=6) as resp:
+        with urllib.request.urlopen(urllib.request.Request(search_url, headers=headers), timeout=6) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             results = data.get("query", {}).get("search", [])
 
         if results:
             page_title = results[0]["title"]
             extract_url = f"https://en.wikipedia.org/w/api.php?action=query&prop=extracts|info&inprop=url&explaintext=1&exintro=1&titles={urllib.parse.quote(page_title)}&format=json"
-            req2 = urllib.request.Request(
-                extract_url,
-                headers={"User-Agent": "ExplainIT-UniversalGroundingBot/1.0"}
-            )
-            with urllib.request.urlopen(req2, timeout=6) as resp2:
+            with urllib.request.urlopen(urllib.request.Request(extract_url, headers=headers), timeout=6) as resp2:
                 page_data = json.loads(resp2.read().decode("utf-8"))
                 pages = page_data.get("query", {}).get("pages", {})
-                for pid, pdata in pages.items():
+                for pdata in pages.values():
                     extract_text = pdata.get("extract", "").strip()
                     canonical_url = pdata.get("fullurl") or f"https://en.wikipedia.org/wiki/{urllib.parse.quote(page_title.replace(' ', '_'))}"
                     if extract_text and len(extract_text) > 80:
@@ -1842,15 +1995,15 @@ def fetch_universal_grounding(topic: str) -> Dict[str, Any]:
                             "source_type": "wikipedia",
                             "citation_label": f"Wikipedia — {page_title}"
                         }
-                        print(f"[Universal Grounding] Successfully grounded '{clean_topic}' via {page_title} ({len(extract_text)} chars).", flush=True)
+                        print(f"[Universal Grounding] Grounded '{clean_topic}' via {page_title} ({len(extract_text)} chars).", flush=True)
                         TOPIC_GROUNDING_CACHE.set(cache_key, res)
                         return res
     except Exception as e:
-        print(f"[Universal Grounding] Live Wikipedia query error: {e}", flush=True)
+        print(f"[Universal Grounding] Wikipedia query failed: {e}", flush=True)
 
-    # Step 3: LLM Synthesized Encyclopedic Reference (Guaranteed 100% reliability)
+    # Step 3: LLM-written summary (not a verified source)
     try:
-        print(f"[Universal Grounding] Generating encyclopedic baseline summary for '{clean_topic}'...", flush=True)
+        print(f"[Universal Grounding] No source found; asking the LLM for a summary of '{clean_topic}'...", flush=True)
         summary_prompt = f"""Provide an accurate, objective, encyclopedic factual summary of the core principles, verified mechanism, and foundational facts of:
 TOPIC: {clean_topic}
 
@@ -1861,24 +2014,23 @@ Write 3 concise factual paragraphs explaining what it is, how it operates mechan
             text_content = "".join([b["text"] for b in text_content if isinstance(b, dict) and b.get("type") == "text"])
         res = {
             "context": str(text_content).strip(),
-            "source_title": f"Scientific Synthesis: {clean_topic}",
-            "source_url": f"https://en.wikipedia.org/wiki/Special:Search?search={urllib.parse.quote(clean_topic)}",
+            "source_title": f"AI-generated summary: {clean_topic}",
+            "source_url": "",
             "source_type": "scientific_synthesis",
-            "citation_label": f"Encyclopedic Reference — {clean_topic}"
+            "citation_label": "AI-Generated Summary (no external source)"
         }
         TOPIC_GROUNDING_CACHE.set(cache_key, res)
         return res
     except Exception as e:
-        print(f"[Universal Grounding] Baseline synthesis fallback: {e}", flush=True)
-        fallback_res = {
-            "context": f"{clean_topic} is a foundational concept involving core physical and algorithmic mechanisms.",
+        print(f"[Universal Grounding] LLM summary failed: {e}", flush=True)
+        # Not cached, so the next request retries the real sources.
+        return {
+            "context": f"No source material could be retrieved for {clean_topic}. Explain it from general knowledge and keep claims conservative.",
             "source_title": clean_topic,
-            "source_url": f"https://en.wikipedia.org/wiki/Special:Search?search={urllib.parse.quote(clean_topic)}",
+            "source_url": "",
             "source_type": "fallback",
-            "citation_label": f"Verified Topic: {clean_topic}"
+            "citation_label": "No source available"
         }
-        TOPIC_GROUNDING_CACHE.set(cache_key, fallback_res)
-        return fallback_res
 
 @app.post("/generate")
 def generate_comic(request: TopicRequest, http_req: Request = None):
@@ -1889,7 +2041,7 @@ def generate_comic(request: TopicRequest, http_req: Request = None):
 
     style_cfg = STYLE_CONFIGS[style]
 
-    # Universal Grounding: Fetches local notes or live encyclopedic sources
+    # Find source material: uploaded document, then Wikipedia, then an LLM summary
     grounding_data = fetch_universal_grounding(topic)
     grounded_context = grounding_data["context"]
 
@@ -1912,25 +2064,12 @@ PANEL SCRIPT REQUIREMENTS:
    - Panel 3: The Result & Grounded Output (What is the final accurate outcome?)
 3. Caption: Clear, engaging, natural human explanation with intuitive metaphors and clear mechanics (1-2 sentences).
 
-CRITICAL IMAGE PROMPT RULES:
-The image prompt is sent to a text-to-image diffusion model. Diffusion models cannot draw abstract buzzwords (like 'embeddings similarity', 'latent vectors', 'data points'). When given abstract phrases, they hallucinate generic neon hallways, random futuristic tunnels, or robots.
-
-To ensure the images are 100% relevant and recognizable for "{topic}":
-1. ALWAYS start every image_prompt with the topic name: "A scene illustrating {topic}: ..."
-2. Depict concrete physical subjects, specific objects, interactions, and environments that visually tell this specific panel's story:
-   - For Computer Science / AI / RAG: Show realistic, tangible scenes such as an analyst searching through highlighted document archives, a split-screen interface matching questions to book citations, an open manuscript being verified with highlighted sticky notes and reference manuals.
-   - For Biology / Chemistry: Show physical lab equipment, glassware, cellular structures, biological specimens, microscope views.
-   - For Physics / Engineering: Show physical machines, telescopes, diagrams on blackboards, gears, experimental setups.
-3. FORBIDDEN ELEMENTS: Absolutely NO generic futuristic hallways, NO glowing abstract cyber-tunnels, NO random neon circuit boards, NO floating matrix numbers, and NO robots unless the topic is specifically humanoid robotics.
-4. Keep the image_prompt under 35 words: Subject + Specific Action + Environment + Lighting.
-
 Return ONLY valid JSON with no markdown formatting and no code fences. Exactly this JSON schema:
 {{
   "panels": [
     {{
       "panel_number": 1,
-      "caption": "1-2 sentences clearly explaining the concept for this panel.",
-      "image_prompt": "A scene illustrating {topic}: A clear, tangible description of the subject, action, and setting matching this panel's explanation."
+      "caption": "1-2 sentences clearly explaining the concept for this panel."
     }}
   ]
 }}
@@ -1938,24 +2077,24 @@ Return ONLY valid JSON with no markdown formatting and no code fences. Exactly t
     try:
         response = invoke_llm_with_retry(prompt)
     except Exception as e:
-        print(f"Failed to generate comic script after retries: {e}")
-        return {
-            "grounded": False,
-            "message": "The AI service is experiencing high traffic spikes right now. Please try again in a few moments."
-        }
-    raw_output = response.content
-
-    if isinstance(raw_output, list):
-        raw_output = "".join(
-            block["text"] for block in raw_output
-            if isinstance(block, dict) and block.get("type") == "text"
-        )
+        print(f"[Generate] Script generation failed after retries: {e}", flush=True)
+        raise HTTPException(status_code=503, detail="The AI service is busy right now. Please try again in a few moments.")
 
     try:
-        script = json.loads(raw_output)
-    except json.JSONDecodeError:
-        cleaned = raw_output.strip().strip("```json").strip("```").strip()
-        script = json.loads(cleaned)
+        script = parse_llm_json(response.content)
+        panels = script.get("panels") if isinstance(script, dict) else None
+        if not isinstance(panels, list) or not panels:
+            raise ValueError("no 'panels' list in reply")
+        panels = [p for p in panels if isinstance(p, dict) and str(p.get("caption", "")).strip()][:3]
+        if len(panels) < 3:
+            raise ValueError(f"expected 3 panels with captions, got {len(panels)}")
+        for i, panel in enumerate(panels, start=1):
+            panel["panel_number"] = i
+            panel.pop("image_prompt", None)
+        script = {"panels": panels}
+    except (ValueError, json.JSONDecodeError) as e:
+        print(f"[Generate] Could not parse the script from the LLM: {e}", flush=True)
+        raise HTTPException(status_code=502, detail="The AI returned an unusable explainer. Please try again.")
 
     os.makedirs("data/images", exist_ok=True)
     threading.Thread(target=cleanup_old_images, args=("data/images",), daemon=True).start()
@@ -1969,54 +2108,45 @@ Return ONLY valid JSON with no markdown formatting and no code fences. Exactly t
         png_filename = f"{gen_id}_panel_{panel_num}.png"
         svg_path = f"data/images/{svg_filename}"
         png_path = f"data/images/{png_filename}"
-        latest_svg = f"data/images/panel_{panel_num}.svg"
-        latest_png = f"data/images/panel_{panel_num}.png"
 
         try:
-            print(f"[Generate] Synthesizing cohesive vector infographic for panel {panel_num} (session: {gen_id})...", flush=True)
-            if generate_topic_svg(topic, panel_num, caption, svg_path, style="comic"):
-                convert_svg_to_png(svg_path, png_path)
-            else:
-                fallback_svg = build_fallback_svg(topic, panel_num, caption, style="comic")
-                with open(svg_path, "w", encoding="utf-8") as f:
-                    f.write(fallback_svg)
-                convert_svg_to_png(svg_path, png_path)
+            print(f"[Generate] Synthesizing vector infographic for panel {panel_num} (session: {gen_id}, style: {style})...", flush=True)
+            generate_topic_svg(topic, panel_num, caption, svg_path, style=style)
         except Exception as e:
             print(f"[Generate] Emergency fallback in process_panel for panel {panel_num}: {e}", flush=True)
-            fallback_svg = build_fallback_svg(topic, panel_num, caption, style="comic")
             with open(svg_path, "w", encoding="utf-8") as f:
-                f.write(fallback_svg)
-            convert_svg_to_png(svg_path, png_path)
-
-        # Mirror to latest pointer for backwards compatibility
-        try:
-            shutil.copyfile(svg_path, latest_svg)
-            if os.path.exists(png_path):
-                shutil.copyfile(png_path, latest_png)
-        except Exception:
-            pass
+                f.write(build_fallback_svg(topic, panel_num, caption, style=style))
+        # The browser shows the SVG; the PNG is only needed for LinkedIn and is
+        # re-created on demand there, so a failure here is logged but not fatal.
+        convert_svg_to_png(svg_path, png_path)
 
         base_url = str(http_req.base_url).rstrip('/') if http_req else "http://localhost:8000"
         panel["image_url"] = f"{base_url}/images/{svg_filename}?t={cache_buster}"
         return panel
 
     print(f"[Generate] Generating visuals for {len(script['panels'])} panels in parallel...", flush=True)
+    failed = 0
     with ThreadPoolExecutor(max_workers=3) as executor:
         futures = [executor.submit(process_panel, panel) for panel in script["panels"]]
         for future in as_completed(futures):
             try:
                 future.result()
             except Exception as e:
+                failed += 1
                 print(f"[Generate] Worker error: {e}", flush=True)
+    if failed or any("image_url" not in p for p in script["panels"]):
+        raise HTTPException(status_code=500, detail="Could not create the panel images. Please try again.")
 
-    print(f"[Generate] All {len(script['panels'])} panels generated successfully!", flush=True)
-    script["grounded"] = True
+    print(f"[Generate] All {len(script['panels'])} panels generated.", flush=True)
+    source_type = grounding_data.get("source_type", "fallback")
+    # Only content backed by the uploaded document or Wikipedia counts as grounded.
+    script["grounded"] = source_type in VERIFIED_SOURCE_TYPES
     script["style"] = style
     script["source_citation"] = {
-        "title": grounding_data.get("source_title", "Verified Knowledge Base"),
+        "title": grounding_data.get("source_title", topic),
         "url": grounding_data.get("source_url", ""),
-        "source_type": grounding_data.get("source_type", "wikipedia"),
-        "citation_label": grounding_data.get("citation_label", f"Verified Source: {topic}")
+        "source_type": source_type,
+        "citation_label": grounding_data.get("citation_label", "")
     }
     return script
 
