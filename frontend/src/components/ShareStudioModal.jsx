@@ -1,6 +1,7 @@
 import { useLanguage } from '../hooks/useLanguage';
-import { API_ENDPOINTS } from '../config/api';
-import { useState, useEffect } from 'react';
+import { API_ENDPOINTS, CLIENT_HEADERS, readErrorDetail } from '../config/api';
+import { useState, useEffect, useRef, useId } from 'react';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 import { motion } from 'framer-motion';
 
@@ -20,16 +21,24 @@ export default function ShareStudioModal({
 
 
 
+  grounded = false,
+
   linkedinConnected,
 
-  _linkedinName,
+  linkedinName,
 
   onConnectLinkedin,
 
   onDirectPost,
 
 }) {
-  const { activeLang } = useLanguage();
+  const { activeLang, t } = useLanguage();
+
+  const dialogRef = useRef(null);
+
+  const titleId = useId();
+
+  useDialogA11y(dialogRef, isOpen, onClose);
 
   const [currentSlide, setCurrentSlide] = useState(0);
 
@@ -41,6 +50,10 @@ export default function ShareStudioModal({
 
   const [posterSuccess, setPosterSuccess] = useState(false);
 
+  const [pdfError, setPdfError] = useState(false);
+
+  const [posterError, setPosterError] = useState(false);
+
   
 
   // LinkedIn copy generator state
@@ -49,7 +62,11 @@ export default function ShareStudioModal({
 
   const [loadingCopy, setLoadingCopy] = useState(false);
 
-  const [copySuccess, setCopySuccess] = useState(false);
+  const [copyError, setCopyError] = useState('');
+
+  const [copyReloadKey, setCopyReloadKey] = useState(0);
+
+  const [copyStatus, setCopyStatus] = useState('idle'); // 'idle' | 'copied' | 'failed'
 
 
 
@@ -75,7 +92,9 @@ export default function ShareStudioModal({
 
 
 
-  const totalSlides = (panels?.length || 3) + 2; // Cover + Panels (3) + Summary Slide = 5
+  const panelCount = panels?.length || 3;
+
+  const totalSlides = panelCount + 2; // Cover + Panels (3) + Summary Slide = 5
 
 
 
@@ -83,13 +102,18 @@ export default function ShareStudioModal({
 
   useEffect(() => {
 
-    if (!isOpen || !topic) return;
+    if (!isOpen || !topic) return undefined;
 
+    // Abort on close/unmount or when inputs change, and ignore any stale response
+    const controller = new AbortController();
 
+    let isStale = false;
 
     const fetchLinkedInCopy = async () => {
 
       setLoadingCopy(true);
+
+      setCopyError('');
 
       try {
 
@@ -99,51 +123,52 @@ export default function ShareStudioModal({
 
           headers: { 'Content-Type': 'application/json' },
 
-          body: JSON.stringify({ topic, panels, target_language: activeLang?.name || 'English', target_code: activeLang?.code || 'en' })
+          body: JSON.stringify({ topic, panels, target_language: activeLang?.name || 'English', target_code: activeLang?.code || 'en' }),
+
+          signal: controller.signal,
 
         });
 
-        if (res.ok) {
+        if (!res.ok) {
 
-          const data = await res.json();
-
-          setPostCopy(data);
-
-        } else {
-
-          throw new Error('Fallback');
+          // Backend answers 503 {"detail": "..."} when copy generation fails
+          throw new Error(await readErrorDetail(res));
 
         }
 
-      } catch {
+        const data = await res.json();
 
-        // Fallback copy
+        if (!isStale) setPostCopy(data);
 
-        setPostCopy({
+      } catch (err) {
 
-          hook: `Ever wondered how ${topic} really works? Here is the 3-step visual breakdown: 👇`,
+        if (isStale || err?.name === 'AbortError') return;
 
-          takeaways: panels.map((p, i) => `Step ${i + 1}: ${p.caption}`),
+        console.error('Failed to generate LinkedIn copy:', err);
 
-          cta: `Swipe through the carousel above 👆 for the full visual story! Save this post 📌 so you don't lose it.`,
+        setPostCopy(null);
 
-          hashtags: ['#ExplainIT', '#VisualLearning', '#TechExplainer', '#Education']
-
-        });
+        setCopyError(err?.message || t('copyLoadError'));
 
       } finally {
 
-        setLoadingCopy(false);
+        if (!isStale) setLoadingCopy(false);
 
       }
 
     };
 
-
-
     fetchLinkedInCopy();
 
-  }, [isOpen, topic, panels, activeLang]);
+    return () => {
+
+      isStale = true;
+
+      controller.abort();
+
+    };
+
+  }, [isOpen, topic, panels, activeLang, copyReloadKey, t]);
 
 
 
@@ -285,7 +310,7 @@ export default function ShareStudioModal({
 
     ctx.font = '16px system-ui, sans-serif';
 
-    ctx.fillText('• VERIFIED VISUAL EXPLAINER', 195, 90);
+    ctx.fillText(grounded ? '• VERIFIED VISUAL EXPLAINER' : '• AI-GENERATED VISUAL EXPLAINER', 195, 90);
 
 
 
@@ -323,7 +348,7 @@ export default function ShareStudioModal({
 
       ctx.font = 'bold 16px system-ui, sans-serif';
 
-      ctx.fillText('ILLUSTRATED 3-STEP GUIDE', 95, 271);
+      ctx.fillText(`ILLUSTRATED ${panelCount}-STEP GUIDE`, 95, 271);
 
 
 
@@ -343,7 +368,7 @@ export default function ShareStudioModal({
 
       ctx.font = '24px system-ui, sans-serif';
 
-      ctx.fillText('A visual, fact-checked breakdown of the core mechanism.', 70, 600);
+      ctx.fillText(grounded ? 'A visual, fact-checked breakdown of the core mechanism.' : 'An AI-generated visual breakdown of the core mechanism.', 70, 600);
 
 
 
@@ -397,7 +422,7 @@ export default function ShareStudioModal({
 
 
 
-    } else if (slideIdx >= 1 && slideIdx <= (panels?.length || 3)) {
+    } else if (slideIdx >= 1 && slideIdx <= panelCount) {
 
       // PANEL SLIDES (1, 2, 3)
 
@@ -421,7 +446,7 @@ export default function ShareStudioModal({
 
       ctx.font = 'bold 16px system-ui, sans-serif';
 
-      ctx.fillText(`STEP ${slideIdx} OF 3`, 95, 166);
+      ctx.fillText(`STEP ${slideIdx} OF ${panelCount}`, 95, 166);
 
 
 
@@ -587,7 +612,7 @@ export default function ShareStudioModal({
 
       ctx.textAlign = 'center';
 
-      ctx.fillText('Created with ExplainIT • Grounded Visual AI Storytelling', 540, 1260);
+      ctx.fillText(grounded ? 'Created with ExplainIT • Grounded Visual AI Storytelling' : 'Created with ExplainIT • AI-Generated Visual Storytelling', 540, 1260);
 
       ctx.textAlign = 'left';
 
@@ -647,6 +672,8 @@ export default function ShareStudioModal({
 
     setPdfSuccess(false);
 
+    setPdfError(false);
+
 
 
     try {
@@ -661,9 +688,13 @@ export default function ShareStudioModal({
 
       setTimeout(() => setPdfSuccess(false), 3000);
 
-    } catch {
+    } catch (err) {
 
       console.error('Failed to generate Carousel PDF:', err);
+
+      setPdfError(true);
+
+      setTimeout(() => setPdfError(false), 4000);
 
     } finally {
 
@@ -682,6 +713,8 @@ export default function ShareStudioModal({
     setIsGeneratingPoster(true);
 
     setPosterSuccess(false);
+
+    setPosterError(false);
 
 
 
@@ -749,7 +782,7 @@ export default function ShareStudioModal({
 
         ctx.font = 'bold 15px system-ui, sans-serif';
 
-        ctx.fillText(`STEP ${i + 1} OF 3`, 100, currentY + 24);
+        ctx.fillText(`STEP ${i + 1} OF ${panels.length}`, 100, currentY + 24);
 
 
 
@@ -811,7 +844,7 @@ export default function ShareStudioModal({
 
       ctx.textAlign = 'center';
 
-      ctx.fillText('Generated by ExplainIT • Fact-Checked AI Visual Storyboard', 540, 3540);
+      ctx.fillText(grounded ? 'Generated by ExplainIT • Fact-Checked AI Visual Storyboard' : 'Generated by ExplainIT • AI-Generated Visual Storyboard', 540, 3540);
 
 
 
@@ -831,9 +864,13 @@ export default function ShareStudioModal({
 
       setTimeout(() => setPosterSuccess(false), 3000);
 
-    } catch {
+    } catch (err) {
 
       console.error('Failed to generate Infographic poster:', err);
+
+      setPosterError(true);
+
+      setTimeout(() => setPosterError(false), 4000);
 
     } finally {
 
@@ -847,7 +884,7 @@ export default function ShareStudioModal({
 
   // 5. Copy LinkedIn Formatted Post Text
 
-  const handleCopyPostText = () => {
+  const handleCopyPostText = async () => {
 
     if (!postCopy) return;
 
@@ -873,11 +910,23 @@ export default function ShareStudioModal({
 
 
 
-    navigator.clipboard.writeText(fullText);
+    try {
 
-    setCopySuccess(true);
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
 
-    setTimeout(() => setCopySuccess(false), 2500);
+      await navigator.clipboard.writeText(fullText);
+
+      setCopyStatus('copied');
+
+    } catch (err) {
+
+      console.error('Failed to copy post text:', err);
+
+      setCopyStatus('failed');
+
+    }
+
+    setTimeout(() => setCopyStatus('idle'), 2500);
 
   };
 
@@ -887,7 +936,7 @@ export default function ShareStudioModal({
 
   const handleDirectPostActivePanel = async () => {
 
-    const activePanelNum = Math.min(Math.max(currentSlide, 1), panels?.length || 3);
+    const activePanelNum = Math.min(Math.max(currentSlide, 1), panelCount);
 
     const caption = panels?.[activePanelNum - 1]?.caption || topic;
 
@@ -911,7 +960,7 @@ export default function ShareStudioModal({
 
         } else {
 
-          setDirectPostError(res?.message || 'Failed to post to LinkedIn');
+          setDirectPostError(res?.message || t('postFailed'));
 
           setTimeout(() => setDirectPostError(''), 4000);
 
@@ -919,11 +968,11 @@ export default function ShareStudioModal({
 
       }
 
-    } catch {
+    } catch (err) {
 
-      console.error(e);
+      console.error(err);
 
-      setDirectPostError('Network error while posting');
+      setDirectPostError(t('networkError'));
 
       setTimeout(() => setDirectPostError(''), 4000);
 
@@ -951,7 +1000,7 @@ export default function ShareStudioModal({
 
       } else {
 
-        setCarouselPostError('Please connect LinkedIn first');
+        setCarouselPostError(t('connectLinkedinFirst'));
 
         return;
 
@@ -971,7 +1020,7 @@ export default function ShareStudioModal({
 
     try {
 
-      setCarouselPostStep('Rendering 5-slide PDF...');
+      setCarouselPostStep(t('renderingPdf', { count: totalSlides }));
 
       const pdf = await buildCarouselPdf();
 
@@ -979,7 +1028,7 @@ export default function ShareStudioModal({
 
 
 
-      setCarouselPostStep('Publishing carousel to LinkedIn...');
+      setCarouselPostStep(t('publishingCarousel'));
 
       const formData = new FormData();
 
@@ -1009,13 +1058,16 @@ export default function ShareStudioModal({
 
       formData.append('commentary', fullText);
 
-      formData.append('title', `${topic} — Illustrated 3-Step Visual Carousel`);
+      formData.append('title', `${topic} — Illustrated ${panelCount}-Step Visual Carousel`);
 
 
 
+      // Multipart body: let the browser set Content-Type (with boundary); only add the CSRF header
       const res = await fetch(API_ENDPOINTS.LINKEDIN_POST_CAROUSEL, {
 
         method: 'POST',
+
+        headers: { ...CLIENT_HEADERS },
 
         body: formData,
 
@@ -1023,7 +1075,7 @@ export default function ShareStudioModal({
 
 
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (res.ok && data.success) {
 
@@ -1037,17 +1089,17 @@ export default function ShareStudioModal({
 
         console.error('LinkedIn carousel post failed:', data);
 
-        setCarouselPostError(data.message || 'Failed to publish carousel to LinkedIn');
+        setCarouselPostError(data.message || data.detail || data.error || t('publishFailed'));
 
         setTimeout(() => setCarouselPostError(''), 5000);
 
       }
 
-    } catch {
+    } catch (err) {
 
       console.error('Error publishing entire carousel:', err);
 
-      setCarouselPostError(err.message || 'Network error while publishing');
+      setCarouselPostError(err?.message || t('networkError'));
 
       setTimeout(() => setCarouselPostError(''), 5000);
 
@@ -1073,13 +1125,23 @@ export default function ShareStudioModal({
 
       <motion.div
 
+        ref={dialogRef}
+
+        role="dialog"
+
+        aria-modal="true"
+
+        aria-labelledby={titleId}
+
+        tabIndex={-1}
+
         initial={{ opacity: 0, scale: 0.96 }}
 
         animate={{ opacity: 1, scale: 1 }}
 
         exit={{ opacity: 0, scale: 0.96 }}
 
-        className="relative w-full max-w-6xl bg-[#15171A] border border-border-dark rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[94vh]"
+        className="relative w-full max-w-6xl bg-[#15171A] border border-border-dark rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[94vh] outline-none"
 
       >
 
@@ -1091,7 +1153,7 @@ export default function ShareStudioModal({
 
             <div className="w-8 h-8 rounded-lg bg-[#0077B5]/20 border border-[#0077B5]/40 flex items-center justify-center text-[#0077B5]">
 
-              <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+              <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 
                 <path d="M19 0h-14c-2.761 0-5 2.239-5 5v14c0 2.761 2.239 5 5 5h14c2.762 0 5-2.239 5-5v-14c0-2.761-2.238-5-5-5zm-11 19h-3v-11h3v11zm-1.5-12.268c-.966 0-1.75-.79-1.75-1.764s.784-1.764 1.75-1.764 1.75.79 1.75 1.764-.783 1.764-1.75 1.764zm13.5 12.268h-3v-5.604c0-3.368-4-3.113-4 0v5.604h-3v-11h3v1.765c1.396-2.586 7-2.777 7 2.476v6.759z"/>
 
@@ -1101,12 +1163,12 @@ export default function ShareStudioModal({
 
             <div>
 
-              <h3 className="text-base font-bold text-text-primary flex items-center gap-2 flex-wrap">
+              <h3 id={titleId} className="text-base font-bold text-text-primary flex items-center gap-2 flex-wrap">
 
-                <span>LinkedIn Carousel & Share Studio</span>
+                <span>{t('carouselStudioTitle')}</span>
 </h3>
 
-              <p className="text-xs text-text-muted">Turn your 3-panel explanation into a swipeable document carousel or high-res infographic.</p>
+              <p className="text-xs text-text-muted">{t('studioSubtitle', { count: panelCount })}</p>
 
             </div>
 
@@ -1120,11 +1182,13 @@ export default function ShareStudioModal({
 
             className="p-2 rounded-lg bg-[#262930] text-text-muted hover:text-text-primary transition-colors cursor-pointer"
 
-            title="Close Studio"
+            title={t('close')}
+
+            aria-label={t('close')}
 
           >
 
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
 
@@ -1144,7 +1208,7 @@ export default function ShareStudioModal({
 
           {/* Left Column (7 cols): Interactive Carousel Slide Viewer */}
 
-          <div className="lg:col-span-7 p-6 border-b lg:border-b-0 lg:border-r border-border-dark flex flex-col items-center justify-between bg-[#0F1117]/60">
+          <div className="lg:col-span-7 p-6 border-b lg:border-b-0 lg:border-e border-border-dark flex flex-col items-center justify-between bg-[#0F1117]/60">
 
             
 
@@ -1154,11 +1218,11 @@ export default function ShareStudioModal({
 
               <span className="font-semibold text-accent uppercase tracking-wider">
 
-                Slide {currentSlide + 1} of {totalSlides}
+                {t('slideOf', { current: currentSlide + 1, total: totalSlides })}
 
               </span>
 
-              <span className="text-text-muted">4:5 Aspect Ratio (LinkedIn Standard)</span>
+              <span className="text-text-muted">{t('aspectRatioNote')}</span>
 
             </div>
 
@@ -1194,7 +1258,7 @@ export default function ShareStudioModal({
 
                     <span className="text-[10px] uppercase font-bold tracking-widest px-2.5 py-1 rounded-full border border-accent/40 bg-accent/10 text-accent">
 
-                      3-Step Breakdown
+                      {t('stepBreakdown', { count: panelCount })}
 
                     </span>
 
@@ -1206,15 +1270,15 @@ export default function ShareStudioModal({
 
                     <p className="text-xs text-text-muted leading-relaxed">
 
-                      A visual, fact-checked explainer backed by real source data.
+                      {grounded ? t('coverVerified') : t('coverAiGenerated')}
 
                     </p>
 
                     <div className="pt-4 flex items-center gap-1.5 text-xs text-accent font-medium">
 
-                      <span>Swipe to start</span>
+                      <span>{t('swipeToStart')}</span>
 
-                      <span>→</span>
+                      <span className="rtl:-scale-x-100" aria-hidden="true">→</span>
 
                     </div>
 
@@ -1228,7 +1292,7 @@ export default function ShareStudioModal({
 
                     <span className="text-[10px] font-bold text-accent mb-1 uppercase tracking-wider">
 
-                      Step {currentSlide} of 3
+                      {t('stepOf', { current: currentSlide, total: panelCount })}
 
                     </span>
 
@@ -1238,7 +1302,7 @@ export default function ShareStudioModal({
 
                         src={panels[currentSlide - 1]?.image_url}
 
-                        alt={`Step ${currentSlide}`}
+                        alt={t('stepLabel', { num: currentSlide })}
 
                         className="w-full h-full object-contain"
 
@@ -1258,19 +1322,19 @@ export default function ShareStudioModal({
 
                   // Summary Slide
 
-                  <div className="w-full h-full flex flex-col justify-between text-left p-1">
+                  <div className="w-full h-full flex flex-col justify-between text-start p-1">
 
                     <div>
 
                       <span className="text-[10px] font-bold text-green-400 uppercase tracking-wider">
 
-                        Key Takeaways
+                        {t('keyTakeaways')}
 
                       </span>
 
                       <h4 className="font-fraunces text-lg font-bold text-text-primary mt-1 mb-2">
 
-                        Core Learnings
+                        {t('coreLearnings')}
 
                       </h4>
 
@@ -1280,7 +1344,7 @@ export default function ShareStudioModal({
 
                           <div key={i} className="p-2 rounded bg-[#0F1117] border border-border-dark text-[11px] text-text-primary">
 
-                            <span className="text-accent font-bold mr-1">0{i + 1}</span> {p.caption}
+                            <span className="text-accent font-bold me-1">0{i + 1}</span> {p.caption}
 
                           </div>
 
@@ -1292,7 +1356,7 @@ export default function ShareStudioModal({
 
                     <div className="p-2 rounded bg-accent/10 border border-accent/30 text-center">
 
-                      <p className="text-[11px] font-semibold text-accent">📌 Save &amp; Share this post</p>
+                      <p className="text-[11px] font-semibold text-accent">{t('saveAndShare')}</p>
 
                     </div>
 
@@ -1308,7 +1372,7 @@ export default function ShareStudioModal({
 
               <div className="pt-2 border-t border-border-dark/60 text-[10px] text-text-muted flex justify-between items-center">
 
-                <span>Verified Fact-Checked</span>
+                <span>{grounded ? t('verifiedFactChecked') : t('aiGeneratedSummary')}</span>
 
                 <span>ExplainIT AI</span>
 
@@ -1328,6 +1392,8 @@ export default function ShareStudioModal({
 
                 disabled={currentSlide === 0}
 
+                aria-label={t('previousSlide')}
+
                 className={`p-2 rounded-full border transition-colors ${
 
                   currentSlide === 0 ? 'border-border-dark/40 text-border-dark cursor-not-allowed' : 'border-border-dark text-text-muted hover:text-text-primary hover:bg-[#262930] cursor-pointer'
@@ -1336,7 +1402,7 @@ export default function ShareStudioModal({
 
               >
 
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg className="w-4 h-4 rtl:-scale-x-100" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
 
@@ -1355,6 +1421,10 @@ export default function ShareStudioModal({
                     key={i}
 
                     onClick={() => setCurrentSlide(i)}
+
+                    aria-label={t('goToSlide', { num: i + 1 })}
+
+                    aria-current={i === currentSlide ? 'step' : undefined}
 
                     className={`w-2.5 h-2.5 rounded-full transition-all cursor-pointer ${
 
@@ -1376,6 +1446,8 @@ export default function ShareStudioModal({
 
                 disabled={currentSlide === totalSlides - 1}
 
+                aria-label={t('nextSlide')}
+
                 className={`p-2 rounded-full border transition-colors ${
 
                   currentSlide === totalSlides - 1 ? 'border-border-dark/40 text-border-dark cursor-not-allowed' : 'border-border-dark text-text-muted hover:text-text-primary hover:bg-[#262930] cursor-pointer'
@@ -1384,7 +1456,7 @@ export default function ShareStudioModal({
 
               >
 
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg className="w-4 h-4 rtl:-scale-x-100" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
 
@@ -1408,7 +1480,7 @@ export default function ShareStudioModal({
 
             <div className="space-y-4">
 
-              <h4 className="text-xs font-bold text-text-muted uppercase tracking-wider">Export Formats</h4>
+              <h4 className="text-xs font-bold text-text-muted uppercase tracking-wider">{t('exportFormats')}</h4>
 
               
 
@@ -1436,11 +1508,11 @@ export default function ShareStudioModal({
 
                   </div>
 
-                  <div className="text-left">
+                  <div className="text-start">
 
-                    <p className="leading-snug">Download Carousel PDF</p>
+                    <p className="leading-snug">{t('downloadPdfCarousel')}</p>
 
-                    <p className="text-[11px] font-normal text-text-muted group-hover:text-charcoal/80">5-slide PDF for LinkedIn Documents</p>
+                    <p className="text-[11px] font-normal text-text-muted group-hover:text-charcoal/80">{t('pdfCarouselDesc', { count: totalSlides })}</p>
 
                   </div>
 
@@ -1454,7 +1526,11 @@ export default function ShareStudioModal({
 
                 ) : pdfSuccess ? (
 
-                  <span className="text-xs text-green-400 font-bold">✓ Ready</span>
+                  <span className="text-xs text-green-400 font-bold">✓ {t('ready')}</span>
+
+                ) : pdfError ? (
+
+                  <span role="alert" className="text-xs text-red-400 font-bold">⚠️ {t('exportFailed')}</span>
 
                 ) : (
 
@@ -1490,11 +1566,11 @@ export default function ShareStudioModal({
 
                   </div>
 
-                  <div className="text-left">
+                  <div className="text-start">
 
-                    <p className="leading-snug">Download Infographic Poster</p>
+                    <p className="leading-snug">{t('downloadPoster')}</p>
 
-                    <p className="text-[11px] font-normal text-text-muted">Vertical high-res composite PNG</p>
+                    <p className="text-[11px] font-normal text-text-muted">{t('posterDesc')}</p>
 
                   </div>
 
@@ -1508,7 +1584,11 @@ export default function ShareStudioModal({
 
                 ) : posterSuccess ? (
 
-                  <span className="text-xs text-green-400 font-bold">✓ Saved</span>
+                  <span className="text-xs text-green-400 font-bold">✓ {t('saved')}</span>
+
+                ) : posterError ? (
+
+                  <span role="alert" className="text-xs text-red-400 font-bold">⚠️ {t('exportFailed')}</span>
 
                 ) : (
 
@@ -1530,7 +1610,7 @@ export default function ShareStudioModal({
 
                 <h4 className="text-xs font-bold text-text-muted uppercase tracking-wider flex items-center gap-1.5">
 
-                  <span>AI Post Caption &amp; Hook</span>
+                  <span>{t('aiPostCaption')}</span>
 
                   {loadingCopy && <div className="w-2.5 h-2.5 border-2 border-accent border-t-transparent animate-spin rounded-full" />}
 
@@ -1540,11 +1620,17 @@ export default function ShareStudioModal({
 
                   onClick={handleCopyPostText}
 
-                  className="text-xs font-semibold text-accent hover:underline cursor-pointer flex items-center gap-1"
+                  disabled={!postCopy}
+
+                  className="text-xs font-semibold text-accent hover:underline cursor-pointer flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed disabled:no-underline"
 
                 >
 
-                  {copySuccess ? '✓ Copied!' : 'Copy Text'}
+                  <span aria-live="polite">
+
+                    {copyStatus === 'copied' ? `✓ ${t('copied')}` : copyStatus === 'failed' ? `⚠️ ${t('copyFailed')}` : t('copyText')}
+
+                  </span>
 
                 </button>
 
@@ -1554,13 +1640,35 @@ export default function ShareStudioModal({
 
               <div className="p-3 rounded-xl bg-[#0F1117] border border-border-dark text-xs text-text-primary/90 space-y-2 max-h-40 overflow-y-auto leading-relaxed select-text font-sans">
 
+                {copyError && !loadingCopy && (
+
+                  <div role="alert" className="flex items-center justify-between gap-3 text-red-300">
+
+                    <span>⚠️ {t('copyLoadError')}{copyError !== t('copyLoadError') ? ` (${copyError})` : ''}</span>
+
+                    <button
+
+                      onClick={() => setCopyReloadKey((k) => k + 1)}
+
+                      className="shrink-0 px-2.5 py-0.5 rounded-full border border-red-400/40 hover:border-accent text-text-primary hover:text-accent font-semibold cursor-pointer transition-colors"
+
+                    >
+
+                      {t('retry')}
+
+                    </button>
+
+                  </div>
+
+                )}
+
                 <p className="font-semibold text-accent">{postCopy?.hook}</p>
 
                 <div className="space-y-1 text-text-muted">
 
-                  {(postCopy?.takeaways || []).map((t, idx) => (
+                  {(postCopy?.takeaways || []).map((takeaway, idx) => (
 
-                    <p key={idx}>{t}</p>
+                    <p key={idx}>{takeaway}</p>
 
                   ))}
 
@@ -1592,6 +1700,8 @@ export default function ShareStudioModal({
 
                     disabled={carouselPosting || directPosting}
 
+                    title={t('publishToLinkedin')}
+
                     whileHover={{ scale: 1.01 }}
 
                     whileTap={{ scale: 0.99 }}
@@ -1606,7 +1716,7 @@ export default function ShareStudioModal({
 
                         <div className="w-4 h-4 border-2 border-white/30 border-t-white animate-spin rounded-full" />
 
-                        <span>{carouselPostStep || 'Publishing Entire Carousel...'}</span>
+                        <span>{carouselPostStep || t('publishingCarousel')}</span>
 
                       </>
 
@@ -1616,7 +1726,7 @@ export default function ShareStudioModal({
 
                         <span className="text-base">🎉</span>
 
-                        <span className="text-green-300 font-bold">✓ Entire Carousel Live on LinkedIn!</span>
+                        <span className="text-green-300 font-bold">✓ {t('carouselLive')}</span>
 
                       </>
 
@@ -1634,13 +1744,13 @@ export default function ShareStudioModal({
 
                       <>
 
-                        <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+                        <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 
                           <path d="M19 0h-14c-2.761 0-5 2.239-5 5v14c0 2.761 2.239 5 5 5h14c2.762 0 5-2.239 5-5v-14c0-2.761-2.238-5-5-5zm-11 19h-3v-11h3v11zm-1.5-12.268c-.966 0-1.75-.79-1.75-1.764s.784-1.764 1.75-1.764 1.75.79 1.75 1.764-.783 1.764-1.75 1.764zm13.5 12.268h-3v-5.604c0-3.368-4-3.113-4 0v5.604h-3v-11h3v1.765c1.396-2.586 7-2.777 7 2.476v6.759z"/>
 
                         </svg>
 
-                        <span>1-Click Publish Entire Carousel (5 Slides)</span>
+                        <span>{t('publishEntireCarousel', { count: totalSlides })}</span>
 
                       </>
 
@@ -1652,7 +1762,7 @@ export default function ShareStudioModal({
 
                   {/* Secondary Single Slide Post Option (Only shown for the 3 actual topic panels, hidden on front cover & back summary) */}
 
-                  {currentSlide >= 1 && currentSlide <= (panels?.length || 3) && (
+                  {currentSlide >= 1 && currentSlide <= panelCount && (
 
                     <button
 
@@ -1666,11 +1776,11 @@ export default function ShareStudioModal({
 
                       {directPosting ? (
 
-                        <span className="text-accent">Posting Panel {currentSlide}...</span>
+                        <span className="text-accent">{t('postingPanel', { num: currentSlide })}</span>
 
                       ) : directPostSuccess ? (
 
-                        <span className="text-green-400 font-medium">✓ Panel {currentSlide} posted!</span>
+                        <span className="text-green-400 font-medium">✓ {t('panelPosted', { num: currentSlide })}</span>
 
                       ) : directPostError ? (
 
@@ -1678,11 +1788,23 @@ export default function ShareStudioModal({
 
                       ) : (
 
-                        <span>Or post only Panel {currentSlide} as a single image</span>
+                        <span>{t('postOnlyPanel', { num: currentSlide })}</span>
 
                       )}
 
                     </button>
+
+                  )}
+
+                  {linkedinName && (
+
+                    <p className="text-center text-[11px] text-text-muted flex items-center justify-center gap-1.5">
+
+                      <span className="w-1.5 h-1.5 rounded-full bg-green-500" aria-hidden="true"></span>
+
+                      {t('connectedAs')} {linkedinName}
+
+                    </p>
 
                   )}
 
@@ -1698,13 +1820,13 @@ export default function ShareStudioModal({
 
                 >
 
-                  <svg className="w-4 h-4 text-[#0077B5]" fill="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-4 h-4 text-[#0077B5]" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 
                     <path d="M19 0h-14c-2.761 0-5 2.239-5 5v14c0 2.761 2.239 5 5 5h14c2.762 0 5-2.239 5-5v-14c0-2.761-2.238-5-5-5zm-11 19h-3v-11h3v11zm-1.5-12.268c-.966 0-1.75-.79-1.75-1.764s.784-1.764 1.75-1.764 1.75.79 1.75 1.764-.783 1.764-1.75 1.764zm13.5 12.268h-3v-5.604c0-3.368-4-3.113-4 0v5.604h-3v-11h3v1.765c1.396-2.586 7-2.777 7 2.476v6.759z"/>
 
                   </svg>
 
-                  <span>Connect LinkedIn to Enable 1-Click Publishing</span>
+                  <span>{t('connectToPublish')}</span>
 
                 </button>
 

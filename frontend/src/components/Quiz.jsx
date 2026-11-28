@@ -199,25 +199,48 @@ export default function Quiz({
   const [quizComplete, setQuizComplete]   = useState(false);
   const [localTranslating, setLocalTranslating] = useState(false);
 
-  const quizCacheRef = useRef({});
-  const initialFetchDoneRef = useRef(false);
+  const quizCacheRef = useRef({}); // { [langCode]: questions } for the current topic
+  const cacheTopicRef = useRef(topic);
 
   const t = QUIZ_UI_TEXT[activeLang?.code] || QUIZ_UI_TEXT.en;
 
-  // 1. Initial quiz fetch
+  const langCode = activeLang?.code || 'en';
+  const langName = activeLang?.name || 'English';
+
+  // Load the quiz in the active language: cache hit → instant; quiz already loaded in another
+  // language → /translate-quiz; nothing loaded yet → /generate-quiz directly in this language.
+  // Every run cancels the previous request, so fast switching (en→es→en) or switching while the
+  // first quiz is still loading can never leave stale state or a stuck "translating" flag.
   useEffect(() => {
+    if (cacheTopicRef.current !== topic) {
+      cacheTopicRef.current = topic;
+      quizCacheRef.current = {};
+    }
+
+    const cache = quizCacheRef.current;
+    if (cache[langCode]) {
+      setQuestions(cache[langCode]);
+      setLocalTranslating(false);
+      setStatus('ready');
+      return undefined;
+    }
+
+    const controller = new AbortController();
     let isCancelled = false;
+    const baseQuestions = cache.en || Object.values(cache)[0];
 
     const fetchInitialQuiz = async () => {
+      setLocalTranslating(false);
       setStatus('loading');
       try {
         const res = await fetch(API_ENDPOINTS.GENERATE_QUIZ, {
           method: 'POST',
+          signal: controller.signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             topic,
-            target_language: activeLang?.name || 'English',
-            target_code: activeLang?.code || 'en'
+            target_language: langName,
+            target_code: langCode,
           }),
         });
         if (!res.ok) throw new Error('Bad response');
@@ -227,10 +250,9 @@ export default function Quiz({
         }
 
         if (!isCancelled) {
-          quizCacheRef.current[activeLang?.code || 'en'] = data.questions;
+          quizCacheRef.current[langCode] = data.questions;
           setQuestions(data.questions);
           setStatus('ready');
-          initialFetchDoneRef.current = true;
         }
       } catch {
         if (!isCancelled) {
@@ -239,40 +261,17 @@ export default function Quiz({
       }
     };
 
-    fetchInitialQuiz();
-
-    return () => {
-      isCancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topic]);
-
-  // 2. React to language changes after initial quiz is loaded
-  useEffect(() => {
-    if (!initialFetchDoneRef.current || questions.length === 0) return;
-
-    const currentLangCode = activeLang?.code || 'en';
-
-    // A. Check in-memory cache for instant 0ms switch
-    if (quizCacheRef.current[currentLangCode]) {
-      setQuestions(quizCacheRef.current[currentLangCode]);
-      return;
-    }
-
-    // B. Call lightning-fast /translate-quiz
-    let isCancelled = false;
     const translateExistingQuiz = async () => {
       setLocalTranslating(true);
       try {
-        // Base questions to translate (prefer English if cached, otherwise current questions)
-        const baseQuestions = quizCacheRef.current['en'] || questions;
         const res = await fetch(API_ENDPOINTS.TRANSLATE_QUIZ, {
           method: 'POST',
+          signal: controller.signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             questions: baseQuestions,
-            target_language: activeLang?.name || 'English',
-            target_code: currentLangCode,
+            target_language: langName,
+            target_code: langCode,
           }),
         });
 
@@ -280,12 +279,14 @@ export default function Quiz({
         const data = await res.json();
         if (data.translated_questions && Array.isArray(data.translated_questions)) {
           if (!isCancelled) {
-            quizCacheRef.current[currentLangCode] = data.translated_questions;
+            quizCacheRef.current[langCode] = data.translated_questions;
             setQuestions(data.translated_questions);
           }
         }
       } catch (err) {
-        console.error('Failed to translate quiz:', err);
+        if (!isCancelled) {
+          console.error('Failed to translate quiz:', err);
+        }
       } finally {
         if (!isCancelled) {
           setLocalTranslating(false);
@@ -293,13 +294,17 @@ export default function Quiz({
       }
     };
 
-    translateExistingQuiz();
+    if (baseQuestions) {
+      translateExistingQuiz();
+    } else {
+      fetchInitialQuiz();
+    }
 
     return () => {
       isCancelled = true;
+      controller.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeLang?.code]);
+  }, [topic, langCode, langName]);
 
   const currentQ = questions[currentIndex];
 
@@ -471,7 +476,7 @@ export default function Quiz({
         onClick={onBackToComic}
         className="self-start text-xs text-text-muted hover:text-text-primary transition-colors cursor-pointer tracking-wide flex items-center gap-1.5"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 rtl:-scale-x-100" aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
         </svg>
         {t.backToComic}
@@ -519,7 +524,7 @@ export default function Quiz({
                 key={idx}
                 onClick={() => handleSelect(idx)}
                 disabled={answered || localTranslating}
-                className={`w-full flex items-center gap-4 text-left px-6 py-4 rounded-xl border bg-charcoal transition-all duration-200 text-sm font-inter ${getOptionStyle(idx)}`}
+                className={`w-full flex items-center gap-4 text-start px-6 py-4 rounded-xl border bg-charcoal transition-all duration-200 text-sm font-inter ${getOptionStyle(idx)}`}
               >
                 {/* Option letter */}
                 <span className="shrink-0 w-6 h-6 rounded-full border border-current flex items-center justify-center text-xs font-semibold opacity-60">

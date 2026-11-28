@@ -13,3 +13,21 @@ export const API_ENDPOINTS = {
   TRANSLATE_COMIC: `${API_BASE_URL}/translate-comic`,
   TRANSLATE_QUIZ: `${API_BASE_URL}/translate-quiz`,
 };
+
+// CSRF guard: the backend rejects state-changing LinkedIn requests without this header.
+export const CLIENT_HEADER_NAME = 'X-ExplainIT-Client';
+export const CLIENT_HEADER_VALUE = 'web';
+export const CLIENT_HEADERS = { [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE };
+
+// Extracts a human-readable error from a failed response ({detail} | {error} | {message}).
+export async function readErrorDetail(response) {
+  try {
+    const data = await response.json();
+    const detail = data?.detail ?? data?.error ?? data?.message;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail) && detail[0]?.msg) return detail[0].msg; // FastAPI validation errors
+  } catch {
+    // body was not JSON
+  }
+  return '';
+}
