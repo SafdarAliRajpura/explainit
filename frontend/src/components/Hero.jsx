@@ -1,27 +1,32 @@
 import { useLanguage } from '../hooks/useLanguage';
 import LanguageSwitcher from './LanguageSwitcher';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 
 import { motion, AnimatePresence } from 'framer-motion';
 
 import ComicReader from './ComicReader';
-import { API_ENDPOINTS } from '../config/api';
+import { API_ENDPOINTS, readErrorDetail } from '../config/api';
 
 
 
 const LOADING_MESSAGES = [
 
-  "Retrieving grounded facts...",
+  { key: 'loadingRetrieving' },
 
-  "Writing the panel script...",
+  { key: 'loadingScript' },
 
-  "Illustrating panel 1 of 3...",
+  { key: 'loadingIllustrating', params: { current: 1, total: 3 } },
 
-  "Illustrating panel 2 of 3...",
+  { key: 'loadingIllustrating', params: { current: 2, total: 3 } },
 
-  "Illustrating panel 3 of 3..."
+  { key: 'loadingIllustrating', params: { current: 3, total: 3 } }
 
 ];
+
+const GENERATE_TIMEOUT_MS = 120000;
+
+// Only these source types are real documents; anything else is an LLM-written summary.
+const GROUNDED_SOURCE_TYPES = ['local_document', 'wikipedia'];
 
 
 
@@ -43,8 +48,11 @@ export default function Hero() {
 
   const [panels, setPanels] = useState([]);
   const [sourceCitation, setSourceCitation] = useState(null);
+  const [grounded, setGrounded] = useState(false);
+  const generateControllerRef = useRef(null);
 
   const [errorMessage, setErrorMessage] = useState('');
+  const [errorTitleKey, setErrorTitleKey] = useState('connectionError');
 
   const [loadingIndex, setLoadingIndex] = useState(0);
 
@@ -78,10 +86,20 @@ export default function Hero() {
     const topicToUse = (typeof overrideTopic === 'string' ? overrideTopic : topic).trim();
     if (!topicToUse) return;
 
+    generateControllerRef.current?.abort();
+    const controller = new AbortController();
+    generateControllerRef.current = controller;
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, GENERATE_TIMEOUT_MS);
+
     setStatus('loading');
     setErrorMessage('');
     setPanels([]);
     setSourceCitation(null);
+    setGrounded(false);
 
     try {
       const response = await fetch(API_ENDPOINTS.GENERATE, {
@@ -90,28 +108,49 @@ export default function Hero() {
         body: JSON.stringify({ 
           topic: topicToUse,
           style: 'comic'
-        })
+        }),
+        signal: controller.signal,
       });
 
       if (!response.ok) {
-        throw new Error("Server returned an error.");
+        const detail = await readErrorDetail(response);
+        setErrorTitleKey('generationFailed');
+        setErrorMessage(detail || t('serverError'));
+        setStatus('error');
+        return;
       }
 
       const data = await response.json();
+      const citation = data.source_citation || null;
+      const sourceType = citation?.source_type;
+      const isGrounded = data.grounded === true
+        && (!sourceType || GROUNDED_SOURCE_TYPES.includes(sourceType));
 
-      if (data.grounded) {
-        setPanels(data.panels || []);
-        setSourceCitation(data.source_citation || null);
+      if (Array.isArray(data.panels) && data.panels.length > 0) {
+        setPanels(data.panels);
+        setSourceCitation(citation);
+        setGrounded(isGrounded);
         setStatus('success');
       } else {
-        setErrorMessage(data.message || "Could not ground the topic in real sources.");
+        setErrorMessage(data.message || data.detail || t('couldNotGround'));
         setStatus('refused');
       }
-    } catch {
-      setErrorMessage("Couldn't reach the server. Is the backend running?");
+    } catch (err) {
+      // A newer request replaced this one: leave its state alone
+      if (err?.name === 'AbortError' && !timedOut) return;
+      setErrorTitleKey('connectionError');
+      setErrorMessage(timedOut ? t('requestTimedOut') : t('serverUnreachable'));
       setStatus('error');
+    } finally {
+      clearTimeout(timeoutId);
+      if (generateControllerRef.current === controller) {
+        generateControllerRef.current = null;
+      }
     }
   };
+
+  // Abort any in-flight generation on unmount
+  useEffect(() => () => generateControllerRef.current?.abort(), []);
 
   const handleSelectTrending = (trendingTopic) => {
     setTopic(trendingTopic);
@@ -168,7 +207,7 @@ export default function Hero() {
 
         setUploadStatus('error');
 
-        setUploadMessage(data.message || "Upload failed, try again");
+        setUploadMessage(data.message || t('uploadFailed'));
 
       }
 
@@ -176,7 +215,7 @@ export default function Hero() {
 
       setUploadStatus('error');
 
-      setUploadMessage("Upload failed, try again");
+      setUploadMessage(t('uploadFailed'));
 
     }
 
@@ -318,7 +357,7 @@ export default function Hero() {
 
           >
 
-            Generate
+            {t('explainIt')}
 
           </motion.button>
 
@@ -351,11 +390,11 @@ export default function Hero() {
 
         <div className="flex flex-col items-center gap-4 border-t border-border-dark pt-6 w-full relative">
 
-          <div className="absolute -top-3 px-4 bg-charcoal text-xs text-text-muted uppercase tracking-wider">or</div>
+          <div className="absolute -top-3 px-4 bg-charcoal text-xs text-text-muted uppercase tracking-wider">{t('or')}</div>
 
           
 
-          <p className="text-sm text-text-muted font-light mt-2">Ground it in your own notes instead</p>
+          <p className="text-sm text-text-muted font-light mt-2">{t('groundInNotes')}</p>
 
           
 
@@ -395,13 +434,13 @@ export default function Hero() {
 
                   <div className="w-2.5 h-2.5 rounded-full bg-accent animate-pulse" />
 
-                  <span className="text-text-primary">Uploading...</span>
+                  <span className="text-text-primary">{t('uploading')}</span>
 
                 </>
 
               ) : (
 
-                <span>Upload a .txt or .pdf file</span>
+                <span>{t('uploadTxtPdf')}</span>
 
               )}
 
@@ -419,7 +458,7 @@ export default function Hero() {
 
               >
 
-                ✓ {uploadedFilename} is now your source — try a topic from it above.
+                {t('uploadSuccess', { name: uploadedFilename })}
 
               </motion.p>
 
@@ -527,7 +566,7 @@ export default function Hero() {
 
           >
 
-            {LOADING_MESSAGES[loadingIndex]}
+            {t(LOADING_MESSAGES[loadingIndex].key, LOADING_MESSAGES[loadingIndex].params)}
 
           </motion.p>
 
@@ -623,7 +662,7 @@ export default function Hero() {
 
 
 
-        <p className="text-accent text-xs font-semibold tracking-[0.2em] uppercase mb-4">Topic Not Grounded</p>
+        <p className="text-accent text-xs font-semibold tracking-[0.2em] uppercase mb-4">{t('topicNotGrounded')}</p>
 
         <p className="text-xl md:text-2xl text-text-primary font-fraunces leading-relaxed max-w-lg mb-10">
 
@@ -645,13 +684,13 @@ export default function Hero() {
 
         >
 
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 group-hover:-translate-x-1 transition-transform duration-300">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 group-hover:-translate-x-1 rtl:-scale-x-100 rtl:group-hover:translate-x-1 transition-transform duration-300">
 
             <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
 
           </svg>
 
-          <span className="text-sm font-medium tracking-wide relative z-10">Search another topic</span>
+          <span className="text-sm font-medium tracking-wide relative z-10">{t('searchAnotherTopic')}</span>
 
         </motion.button>
 
@@ -681,7 +720,7 @@ export default function Hero() {
 
     >
 
-      <p className="text-red-400 text-sm font-semibold tracking-widest uppercase">Connection Error</p>
+      <p className="text-red-400 text-sm font-semibold tracking-widest uppercase">{t(errorTitleKey)}</p>
 
       <p className="text-lg text-red-200/80 font-light">{errorMessage}</p>
 
@@ -693,7 +732,7 @@ export default function Hero() {
 
       >
 
-        Try again
+        {t('tryAgain')}
 
       </button>
 
@@ -727,6 +766,7 @@ export default function Hero() {
 
         topic={topic}
         sourceCitation={sourceCitation}
+        grounded={grounded}
 
                 onReset={() => {
           if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -736,6 +776,7 @@ export default function Hero() {
           setTopic('');
           setPanels([]);
           setSourceCitation(null);
+          setGrounded(false);
         }} 
 
       />

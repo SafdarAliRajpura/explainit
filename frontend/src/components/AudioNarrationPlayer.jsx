@@ -54,14 +54,55 @@ export default function AudioNarrationPlayer({
 }) {
   const { activeLang: contextLang, isTranslating, t } = useLanguage();
   const language = propLanguage || contextLang;
-  const [isPaused, setIsPaused] = useState(false);
+  const [isPaused, setIsPausedState] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1.0);
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
 
+  // The utterance currently owned by this player; events from any other (cancelled) utterance are ignored
   const utteranceRef = useRef(null);
   const autoAdvanceTimerRef = useRef(null);
   const playerRef = useRef(null);
+  // The user's play intent, independent of individual utterances starting/ending/being cancelled
+  const playIntentRef = useRef(false);
+  const isPausedRef = useRef(false);
+  const autoAdvanceRef = useRef(autoAdvance);
+  const panelsLengthRef = useRef(panels.length);
+  const onGoToPanelRef = useRef(onGoToPanel);
+
+  useEffect(() => {
+    autoAdvanceRef.current = autoAdvance;
+    panelsLengthRef.current = panels.length;
+    onGoToPanelRef.current = onGoToPanel;
+  });
+
+  const translationPending = isTranslating && language?.code !== 'en';
+
+  const setPaused = (value) => {
+    isPausedRef.current = value;
+    setIsPausedState(value);
+  };
+
+  const setPlayIntent = (value) => {
+    playIntentRef.current = value;
+    setIsSpeaking(value);
+  };
+
+  const clearAutoAdvanceTimer = () => {
+    if (autoAdvanceTimerRef.current) {
+      clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+  };
+
+  // Cancel whatever is being spoken without touching the play intent
+  const cancelCurrentUtterance = () => {
+    utteranceRef.current = null;
+    clearAutoAdvanceTimer();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  };
 
   // Close menus on click outside
   useEffect(() => {
@@ -103,10 +144,7 @@ export default function AudioNarrationPlayer({
   const playSpeech = (index, forceRate = playbackRate) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
 
-    window.speechSynthesis.cancel();
-    if (autoAdvanceTimerRef.current) {
-      clearTimeout(autoAdvanceTimerRef.current);
-    }
+    cancelCurrentUtterance();
 
     const panel = panels[index];
     if (!panel || !panel.caption) return;
@@ -114,6 +152,7 @@ export default function AudioNarrationPlayer({
     const speechText = cleanSpeechText(panel.caption);
     const utterance = new SpeechSynthesisUtterance(speechText);
     utteranceRef.current = utterance;
+    const isCurrent = () => utteranceRef.current === utterance;
 
     utterance.rate = forceRate;
     utterance.pitch = 1.0;
@@ -133,52 +172,76 @@ export default function AudioNarrationPlayer({
     }
 
     utterance.onstart = () => {
-      setIsSpeaking(true);
-      setIsPaused(false);
+      if (!isCurrent()) return;
+      setPaused(false);
     };
 
     utterance.onend = () => {
-      setIsSpeaking(false);
-      setIsPaused(false);
+      if (!isCurrent()) return;
+      utteranceRef.current = null;
 
-      // Auto-advance to next panel if enabled
-      if (autoAdvance && index < panels.length - 1) {
+      // Reel mode: keep the play intent and move on; the index effect speaks the next panel
+      if (playIntentRef.current && autoAdvanceRef.current && index < panelsLengthRef.current - 1) {
         autoAdvanceTimerRef.current = setTimeout(() => {
-          onGoToPanel(index + 1);
+          autoAdvanceTimerRef.current = null;
+          if (playIntentRef.current) {
+            onGoToPanelRef.current(index + 1);
+          }
         }, 800); // 800ms natural breathing room between panels
+        return;
       }
+
+      setPaused(false);
+      setPlayIntent(false);
     };
 
     utterance.onerror = (e) => {
-      if (e.error !== 'canceled' && e.error !== 'interrupted') {
-        console.warn('Speech synthesis error:', e);
-      }
-      setIsSpeaking(false);
-      setIsPaused(false);
+      if (!isCurrent()) return;
+      utteranceRef.current = null;
+      // cancel() (language switch, navigation) is not a failure: keep the user's play intent
+      if (e.error === 'canceled' || e.error === 'interrupted') return;
+      console.warn('Speech synthesis error:', e);
+      setPaused(false);
+      setPlayIntent(false);
     };
 
     window.speechSynthesis.speak(utterance);
   };
 
-  // React to panel index or language changes when speaking is active
+  // Parent turned narration off (quiz, tutor, reset): drop the intent too
   useEffect(() => {
-    // If language is currently fetching comic translation, pause speech until ready
-    if (isTranslating && language?.code !== 'en') {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+    if (!isSpeaking && playIntentRef.current) {
+      playIntentRef.current = false;
+      cancelCurrentUtterance();
+      setPaused(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSpeaking]);
+
+  // React to panel index or language changes while narration is active
+  useEffect(() => {
+    if (!playIntentRef.current) return;
+
+    // Translation in flight: silence the old language, resume once the new captions arrive
+    if (translationPending) {
+      cancelCurrentUtterance();
       return;
     }
 
-    if (isSpeaking && !isPaused) {
-      playSpeech(currentIndex);
+    // Paused: drop the stale utterance so Play speaks the panel now on screen
+    if (isPausedRef.current) {
+      cancelCurrentUtterance();
+      return;
     }
+
+    playSpeech(currentIndex);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentIndex, language?.code, panels[currentIndex]?.caption, isTranslating]);
+  }, [currentIndex, language?.code, panels[currentIndex]?.caption, translationPending]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      utteranceRef.current = null;
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -193,34 +256,40 @@ export default function AudioNarrationPlayer({
     if (!('speechSynthesis' in window)) return;
 
     if (isSpeaking && !isPaused) {
+      clearAutoAdvanceTimer();
       window.speechSynthesis.pause();
-      setIsPaused(true);
+      setPaused(true);
     } else if (isSpeaking && isPaused) {
-      window.speechSynthesis.resume();
-      setIsPaused(false);
+      setPaused(false);
+      if (translationPending) return; // the index effect starts speaking when translation lands
+      if (utteranceRef.current) {
+        window.speechSynthesis.resume();
+      } else {
+        playSpeech(currentIndex);
+      }
     } else {
-      setIsSpeaking(true);
-      setIsPaused(false);
-      if (!isTranslating) {
+      setPlayIntent(true);
+      setPaused(false);
+      if (!translationPending) {
         playSpeech(currentIndex);
       }
     }
   };
 
   const handleStop = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    if (autoAdvanceTimerRef.current) {
-      clearTimeout(autoAdvanceTimerRef.current);
-    }
+    playIntentRef.current = false;
+    cancelCurrentUtterance();
     setIsSpeaking(false);
-    setIsPaused(false);
+    setPaused(false);
   };
 
   const handleRateChange = (newRate) => {
     setPlaybackRate(newRate);
-    if (isSpeaking) {
+    if (!playIntentRef.current || translationPending) return;
+    if (isPausedRef.current) {
+      // Restart at the new rate when the user presses Play again
+      cancelCurrentUtterance();
+    } else {
       playSpeech(currentIndex, newRate);
     }
   };
@@ -247,14 +316,16 @@ export default function AudioNarrationPlayer({
               ? 'bg-accent text-charcoal shadow-[0_0_10px_rgba(232,163,61,0.5)]'
               : 'bg-[#262930] text-accent hover:bg-accent hover:text-charcoal'
           }`}
-          title={isSpeaking && !isPaused ? 'Pause narration' : 'Play AI narration'}
+          title={isSpeaking && !isPaused ? t('pauseNarration') : isSpeaking ? t('resumeNarration') : t('playNarration')}
+          aria-label={isSpeaking && !isPaused ? t('pauseNarration') : isSpeaking ? t('resumeNarration') : t('playNarration')}
+          aria-pressed={isSpeaking && !isPaused}
         >
           {isSpeaking && !isPaused ? (
-            <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24">
+            <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 4h4v16H6V4zm8 0h4v16h-4V4z"/>
             </svg>
           ) : (
-            <svg className="w-3.5 h-3.5 translate-x-0.5" fill="currentColor" viewBox="0 0 24 24">
+            <svg className="w-3.5 h-3.5 translate-x-0.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M8 5v14l11-7z"/>
             </svg>
           )}
@@ -264,7 +335,8 @@ export default function AudioNarrationPlayer({
         <div 
           onClick={handleTogglePlay}
           className="flex items-center gap-1 h-4 cursor-pointer px-1"
-          title={isSpeaking ? (isPaused ? 'Paused' : 'Playing narration') : 'Click to start narration'}
+          title={isSpeaking ? (isPaused ? t('paused') : t('narrating')) : t('playNarration')}
+          aria-hidden="true"
         >
           {[0, 1, 2, 3].map((barIndex) => (
             <motion.span
@@ -295,6 +367,7 @@ export default function AudioNarrationPlayer({
         <button 
           onClick={handleTogglePlay}
           className="text-xs font-medium cursor-pointer text-text-primary hover:text-accent transition-colors hidden sm:inline-block"
+          aria-live="polite"
         >
           {isTranslating && language?.code !== 'en'
             ? t('translating')
@@ -311,6 +384,9 @@ export default function AudioNarrationPlayer({
             onClick={() => setShowSpeedMenu((prev) => !prev)}
             className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold text-accent hover:bg-[#262930] cursor-pointer transition-colors"
             title={t('speed')}
+            aria-label={`${t('speed')}: ${playbackRate}x`}
+            aria-haspopup="true"
+            aria-expanded={showSpeedMenu}
           >
             <span>{playbackRate}x</span>
             <svg 
@@ -319,7 +395,7 @@ export default function AudioNarrationPlayer({
               stroke="currentColor" 
               viewBox="0 0 24 24"
             >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" aria-hidden="true" />
             </svg>
           </button>
 
@@ -366,9 +442,11 @@ export default function AudioNarrationPlayer({
               ? 'border-accent/40 bg-accent/10 text-accent' 
               : 'border-border-dark text-text-muted/60 hover:text-text-muted'
           }`}
-          title={autoAdvance ? 'Auto-advance to next panel: ON' : 'Auto-advance: OFF'}
+          title={autoAdvance ? t('autoAdvanceOn') : t('autoAdvanceOff')}
+          aria-label={autoAdvance ? t('autoAdvanceOn') : t('autoAdvanceOff')}
+          aria-pressed={autoAdvance}
         >
-          <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg className="w-2.5 h-2.5 rtl:-scale-x-100" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 5l7 7-7 7M5 5l7 7-7 7" />
           </svg>
           <span className="hidden md:inline">{t('reel')}</span>
@@ -379,9 +457,10 @@ export default function AudioNarrationPlayer({
           <button
             onClick={handleStop}
             className="p-1 rounded text-text-muted hover:text-red-400 cursor-pointer transition-colors"
-            title="Stop narration"
+            title={t('stopNarration')}
+            aria-label={t('stopNarration')}
           >
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>

@@ -47,7 +47,10 @@ export default function LanguageSwitcher({
             ? 'bg-[#15171A] border-accent/60 text-accent shadow-[0_0_15px_rgba(232,163,61,0.15)]'
             : 'bg-surface border-border-dark hover:border-accent/50 text-text-primary'
         }`}
-        title="Switch language (1-Click instant translation & native voice narration)"
+        title={t('switchLanguage')}
+        aria-label={`${activeLang?.nativeName || activeLang?.name || 'English'} — ${t('switchLanguage')}`}
+        aria-expanded={showMenu}
+        aria-controls="language-menu"
       >
         {isTranslating ? (
           <>
@@ -79,17 +82,19 @@ export default function LanguageSwitcher({
             initial={{ opacity: 0, scale: 0.95, y: 5 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 5 }}
-            className="absolute right-0 top-10 z-50 w-52 p-2 rounded-2xl bg-[#15171A] border border-border-dark shadow-2xl backdrop-blur-md"
+            className="absolute end-0 top-10 z-50 w-52 p-2 rounded-2xl bg-[#15171A] border border-border-dark shadow-2xl backdrop-blur-md"
           >
             <div className="text-[10px] uppercase tracking-wider text-text-muted font-bold px-2 py-1 border-b border-border-dark/50 mb-1 flex items-center justify-between">
               <span>{t('explainInLanguage')}</span>
               <span className="text-[9px] text-accent font-normal">{t('clickToSwitch')}</span>
             </div>
-            <div className="max-h-60 overflow-y-auto space-y-0.5 custom-scrollbar">
+            <div id="language-menu" className="max-h-60 overflow-y-auto space-y-0.5 custom-scrollbar">
               {SUPPORTED_LANGUAGES.map((lang) => (
                 <button
                   key={lang.code}
                   onClick={() => handleSelect(lang)}
+                  lang={lang.code}
+                  aria-current={activeLang?.code === lang.code ? 'true' : undefined}
                   className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
                     activeLang?.code === lang.code
                       ? 'bg-accent/20 text-accent font-semibold'

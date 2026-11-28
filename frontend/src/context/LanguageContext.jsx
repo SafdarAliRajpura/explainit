@@ -1,7 +1,9 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { SUPPORTED_LANGUAGES } from '../config/languages';
 import { UI_TRANSLATIONS } from '../config/translations';
 import { LanguageContext } from './languageContextInstance';
+
+const RTL_LANGUAGE_CODES = new Set(['ur', 'ar']);
 
 export function LanguageProvider({ children }) {
   const [activeLang, setActiveLangState] = useState(() => {
@@ -18,6 +20,14 @@ export function LanguageProvider({ children }) {
   });
 
   const [isTranslating, setIsTranslating] = useState(false);
+
+  // Keep <html lang/dir> in sync so screen readers and RTL layout follow the UI language
+  useEffect(() => {
+    const code = activeLang?.code || 'en';
+    const root = document.documentElement;
+    root.lang = code;
+    root.dir = RTL_LANGUAGE_CODES.has(code) ? 'rtl' : 'ltr';
+  }, [activeLang?.code]);
 
   const setActiveLang = useCallback((lang) => {
     setActiveLangState(lang);
@@ -38,7 +48,7 @@ export function LanguageProvider({ children }) {
 
       if (params && typeof params === 'object') {
         Object.entries(params).forEach(([pKey, pVal]) => {
-          str = str.replace(new RegExp(`\\{${pKey}\\}`, 'g'), String(pVal));
+          str = str.replace(new RegExp(`\\{${pKey}\\}`, 'g'), () => String(pVal));
         });
       }
       return str;
