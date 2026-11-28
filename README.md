@@ -20,14 +20,15 @@
 
 ## 🌟 Key Features
 
-### 1. 🌐 Universal Grounding (Zero Hallucinations)
-- **Live Knowledge Retrieval:** Automatically fetches and synthesizes encyclopedic ground-truth text from Wikipedia when a topic isn't in local notes.
-- **Source Citations:** Every comic provides clickable citations with external reference links verifying the factual origin of every panel.
+### 1. 🌐 Source Grounding with Honest Labels
+- **Grounding Order:** Each topic is grounded in your uploaded notes first, then a live Wikipedia article. If neither is available, Gemini writes a background summary.
+- **Honest Source Badges:** Only explainers backed by your document or Wikipedia are marked **Verified Source** (with a link to the Wikipedia article). An explainer built on a Gemini-written summary is labelled **AI-Generated Summary**, so learners know to double-check it.
 - **Local Document Ingestion:** Upload custom `.pdf` or `.txt` notes to explain proprietary architecture, textbooks, or research papers with non-blocking vector embedding via FAISS and `sentence-transformers`.
 
 ### 2. 📐 Cohesive Vector Infographic Engine
 - **Kurzgesagt-Grade Visuals:** Strict geometric layout archetypes (Central Hero, Compare & Contrast, Sequential Pipeline, Cyclic Loops) guaranteeing clean diagrams with zero text collisions.
-- **Session-Scoped Concurrency:** Session-isolated SVG and PNG rasterization (`{timestamp}_{uuid}_panel_n.svg/png`) preventing image overwrite races across concurrent users.
+- **Session-Scoped Files:** Every explainer writes its own `{timestamp}_{id}_panel_n.svg/png` files, and LinkedIn posts only ever use that explainer's images.
+- **Safe SVG Output:** Gemini-written SVG is stripped of scripts, event handlers, `foreignObject` and external links, and `/images` is served with a strict Content-Security-Policy.
 
 ### 3. 💬 "Ask the Panel" — Interactive AI Tutor Drawer
 - **Context-Aware Deep Dives:** Slide-out drawer on every panel allowing learners to ask *"Why does this step happen?"* or *"Can you give a real-world analogy?"*.
@@ -46,12 +47,12 @@
 - **Streamlined Player Capsule:** Completely removed manual mic selector clutter; includes interactive animated equalizer, adjustable playback rate (0.75x–2.0x), story reel auto-advance, and quick stop control.
 
 ### 6. 🌍 Full-System Multi-Language Engine (10 World Languages)
-- **100% System-Wide Internationalization (i18n):** Switching languages transforms every piece of text across the entire platform — navigation bar, verified source indicators, panel badges, buttons, AI Tutor drawer greetings, suggested follow-ups, LinkedIn Share Studio, and retention quizzes into **English, Spanish, French, German, Hindi, Urdu, Arabic, Japanese, Chinese, or Portuguese**.
+- **System-Wide Internationalization (i18n):** Switching languages translates the interface text — navigation bar, source badges, panel badges, buttons, AI Tutor drawer, suggested follow-ups, LinkedIn Share Studio and the retention quiz — into **English, Spanish, French, German, Hindi, Urdu, Arabic, Japanese, Chinese, or Portuguese**. Urdu and Arabic switch the page to right-to-left.
 - **In-Memory Zero-Latency Cache:** Instantaneous (0ms) re-switching across previously translated languages with persistent language preference via `localStorage`.
 
 ### 7. 💼 LinkedIn Carousel & Share Studio
 - **5-Slide PDF Document Carousel:** 1-Click export of 4:5 aspect-ratio carousels optimized for LinkedIn document swiping.
-- **Direct 1-Click Publishing:** OAuth 2.0 integration with persistent credentials to publish individual panels or entire multi-slide carousels directly to your LinkedIn feed.
+- **Direct 1-Click Publishing:** OAuth 2.0 (with `state` verification) to publish individual panels or entire multi-slide carousels to your LinkedIn feed. Publishing endpoints are CSRF-protected. ExplainIT is a local, single-user app: one LinkedIn connection is stored in `backend/data/linkedin_session.json`.
 - **AI Copywriter:** Generates catchy, hashtag-optimized post copy and thread hooks in any selected language.
 
 ---
@@ -71,18 +72,20 @@ flowchart TD
     end
     
     subgraph Backend ["FastAPI Backend (Port 8000)"]
-        Router{"Is Topic in Local FAISS?"}
-        FAISS[("Local Vector Index\nMiniLM Embeddings")]
-        Wiki["Universal Grounding\nLive Encyclopedic Query"]
-        LRU[("LRU Grounding Cache\n(Cap: 250, TTL: 24h)")]
-        
-        Router -- Yes --> FAISS
-        Router -- No --> LRU
-        LRU -- Cache Miss --> Wiki
-        
+        LRU[("LRU Grounding Cache\n(Cap: 250, TTL: 24h,\ncleared on upload)")]
+        FAISS[("Uploaded Document\nFAISS + MiniLM")]
+        Wiki["Wikipedia\nLive Article Extract"]
+        Synth["Gemini-Written Summary\n(labelled unverified)"]
+
+        LRU -- Cache Miss --> FAISS
+        FAISS -- No close match --> Wiki
+        Wiki -- Not found --> Synth
+
         LLM["Google Gemini Client Pool\n(flash-lite / 3.5-flash-lite / 3.8-flash)"]
+        LRU -- Cache Hit --> LLM
         FAISS --> LLM
         Wiki --> LLM
+        Synth --> LLM
         
         Script["3-Panel Structured Script"]
         LLM --> Script
@@ -112,11 +115,11 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **Backend Startup Time** | ~9.8s (Cold start weight freeze) | **< 0.4s** | **⚡ 95% Faster Boot** (Lazy embeddings singleton) |
 | **Idle Memory Footprint** | ~520 MB RAM | **~85 MB RAM** | **💾 ~400 MB RAM Saved** |
-| **Initial JS Bundle Size** | 801.27 kB (Monolithic chunk) | **357 kB (110 kB gzip)** | **📉 55.4% Payload Reduction** (`React.lazy` code-splitting) |
+| **Initial JS Bundle Size** | 801.27 kB (Monolithic chunk) | **433 kB (139 kB gzip)** | **📉 46% Payload Reduction** (`React.lazy` code-splitting; Share Studio, Tutor and Quiz load on demand) |
 | **Language Switching** | Uncached roundtrips | **0ms (Instantaneous)** | **⚡ In-memory memoization + auto-voice sync** |
 | **Slide Flip Transition** | Network latency on flip | **0ms (Instantaneous)** | **🎬 60fps Native Feel** (Eager browser prefetching) |
 | **LLM Call Latency** | TLS handshake on every call | **Pooled keep-alive socket** | **Persistent client connection pooling** |
-| **Linter Score** | Multiple ESLint / React warnings | **0 warnings, 0 errors** | **Clean `oxlint` score across all 16 files** |
+| **Linter Score** | Multiple ESLint / React warnings | **0 warnings, 0 errors** | **Clean `oxlint` with `no-undef` enforced** |
 
 ---
 
@@ -126,16 +129,17 @@ flowchart TD
 explainit/
 ├── backend/                         # FastAPI Application & ML Pipelines
 │   ├── main.py                      # Core API routes, LLM failover, SVG & session engine
-│   ├── ingest.py                    # PDF/Text extraction & threaded FAISS embedding
-│   ├── retriever.py                 # Standalone vector store builder
-│   ├── image_generator.py           # Standalone visual test utility
-│   ├── venv/                        # Python virtual environment
+│   ├── ingest.py                    # PDF/Text extraction & atomic FAISS index build
+│   ├── requirements.txt             # Pinned runtime dependencies
+│   ├── requirements-dev.txt         # + pytest and pyflakes
+│   ├── tests/                       # Offline pytest suite (no network or API key needed)
+│   ├── venv/                        # Python virtual environment (not committed)
 │   └── data/
 │       ├── faiss_index/             # Active vector embeddings
 │       ├── images/                  # Session-scoped SVGs and rasterized PNGs
 │       └── linkedin_session.json    # Thread-safe persistent OAuth session
 │
-├── frontend/                        # React 18 + Vite SPA
+├── frontend/                        # React 19 + Vite SPA
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── Hero.jsx             # Topic input, trending pills & document upload
@@ -149,10 +153,10 @@ explainit/
 │   │   │   ├── languageContextInstance.js # Dedicated React context instance
 │   │   │   └── LanguageContext.jsx        # Provider with persistence & t() translator
 │   │   ├── hooks/
-│   │   │   └── useLanguage.js       # Fast Refresh-compliant language hook
+│   │   │   ├── useLanguage.js       # Fast Refresh-compliant language hook
+│   │   │   └── useDialogA11y.js     # Escape, focus trap & focus restore for dialogs
 │   │   ├── config/
 │   │   │   ├── api.js               # Centralized endpoints & dynamic baseURL config
-│   │   │   ├── features.js          # Feature toggles
 │   │   │   ├── languages.js         # 10 Supported languages with BCP-47 & voice matchers
 │   │   │   └── translations.js      # Complete UI translations dictionary across 10 languages
 │   │   ├── App.jsx                  # Main application container wrapped in LanguageProvider
@@ -194,7 +198,10 @@ pip install -r requirements.txt
 
 Create a `.env` file in the `backend/` directory:
 ```env
-GEMINI_API_KEY=your_gemini_api_key_here
+GOOGLE_API_KEY=your_gemini_api_key_here
+
+# Optional: contact details sent to Wikipedia in the User-Agent, as Wikimedia asks
+WIKIPEDIA_CONTACT=you@example.com
 
 # Optional: LinkedIn 1-Click Publishing
 LINKEDIN_CLIENT_ID=your_linkedin_client_id
@@ -207,6 +214,7 @@ Start the backend server:
 python -m uvicorn main:app --port 8000
 ```
 > The backend boots in **< 0.5s** and is accessible at `http://localhost:8000`.
+> The first document upload downloads the MiniLM embedding model from Hugging Face (about 90 MB).
 
 ---
 
@@ -231,19 +239,19 @@ npm run dev
 | Endpoint | Method | Description |
 | :--- | :--- | :--- |
 | **`/`** | `GET` | Health check and backend status |
-| **`/generate`** | `POST` | Generates 3 cohesive grounded panels with session-isolated SVGs & PNGs |
+| **`/generate`** | `POST` | Generates 3 panels with session-scoped SVGs & PNGs. `grounded` is `true` only for document/Wikipedia sources. Errors return 502/503 with a `detail` message |
 | **`/upload-source`** | `POST` | Asynchronous non-blocking document upload (`.txt`, `.pdf` up to 15MB) |
-| **`/ask-panel`** | `POST` | Step-grounded Q&A tutor with dynamic follow-up suggestions in target language |
+| **`/ask-panel`** | `POST` | Step-grounded Q&A tutor with follow-up suggestions in the target language. Returns 503 `{success: false}` if Gemini fails |
 | **`/translate-comic`** | `POST` | Translates all comic panels into any target language preserving technical depth |
 | **`/translate-quiz`** | `POST` | Translates quiz questions, options, and explanations into target language |
 | **`/generate-quiz`** | `POST` | Generates a 3-question grounded retention quiz for the topic |
-| **`/generate-linkedin-copy`** | `POST` | Creates engagement-optimized LinkedIn post text and hashtags |
+| **`/generate-linkedin-copy`** | `POST` | Creates LinkedIn post text and hashtags in the selected language (`target_language`, `target_code`) |
 | **`/auth/linkedin/status`** | `GET` | Returns connection status and profile details safely without crash |
 | **`/auth/linkedin/login`** | `GET` | Initiates OAuth 2.0 flow for LinkedIn integration |
-| **`/auth/linkedin/callback`** | `GET` | Handles OAuth redirect and securely persists session token |
-| **`/linkedin/post-panel`** | `POST` | Publishes a single panel image and caption directly to LinkedIn |
-| **`/linkedin/post-carousel`** | `POST` | Publishes a multi-slide PDF document carousel directly to LinkedIn |
-| **`/images/{filename}`** | `GET` | Serves session-scoped vector graphics and rasterized cards |
+| **`/auth/linkedin/callback`** | `GET` | Verifies the OAuth `state`, exchanges the code and stores the connection |
+| **`/linkedin/post-panel`** | `POST` | JSON body `{panel_number, caption, image_filename}`; requires header `X-ExplainIT-Client: web` |
+| **`/linkedin/post-carousel`** | `POST` | Multipart PDF (max 20 MB); requires header `X-ExplainIT-Client: web` |
+| **`/images/{filename}`** | `GET` | Serves session-scoped SVGs and PNGs with a strict Content-Security-Policy |
 
 ---
 
@@ -261,16 +269,18 @@ npm run dev
 
 ## 🧪 Testing & Verification
 
-Run backend test suite:
+Run the backend tests (offline, no API key needed):
 ```bash
 cd explainit/backend
-.\venv\Scripts\python.exe -m pytest scratch/e2e_full_verification.py
+pip install -r requirements-dev.txt
+python -m pytest tests
+python -m pyflakes main.py ingest.py
 ```
 Run frontend linting & production build:
 ```bash
 cd explainit/frontend
-npx oxlint src           # Output: 0 warnings, 0 errors
-npm run build            # Output: built in <1s (code-split chunks)
+npm run lint             # oxlint: 0 warnings, 0 errors
+npm run build            # code-split production build
 ```
 
 ---
