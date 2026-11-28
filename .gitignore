@@ -12,3 +12,6 @@ frontend/dist/
 
 # OS
 .DS_Store
+# Python caches
+__pycache__/
+.pytest_cache/
