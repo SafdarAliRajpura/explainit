@@ -279,3 +279,11 @@ def test_build_vector_store_swaps_index_without_leftovers(tmp_path):
     assert sorted(os.listdir(target)) == ["index.faiss", "index.pkl"]
     with pytest.raises(ValueError):
         ingest.build_vector_store("short", emb, target)
+
+
+def test_upload_explains_missing_embedding_model(client, monkeypatch):
+    def broken():
+        raise OSError("huggingface.co unreachable")
+    monkeypatch.setattr(main, "get_embeddings", broken)
+    r = client.post("/upload-source", files={"file": ("notes.txt", b"x" * 500, "text/plain")})
+    assert r.json()["success"] is False and "embedding model" in r.json()["message"]
