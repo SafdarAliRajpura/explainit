@@ -1867,11 +1867,17 @@ async def upload_source(file: UploadFile = File(...)):
         return {"success": False, "message": "File exceeds maximum size limit (15MB). Please upload a smaller document."}
 
     try:
+        embeddings = await asyncio.to_thread(get_embeddings)
+    except Exception as e:
+        print(f"[Upload] Embedding model unavailable: {e}", flush=True)
+        return {"success": False, "message": "The embedding model could not be loaded. The first upload needs internet access to download it from Hugging Face."}
+
+    try:
         # One upload at a time: each upload replaces the single active document.
         async with _upload_lock:
             # Text extraction and embedding are CPU-heavy, so run them off the event loop.
             text = await asyncio.to_thread(extract_text_from_file, filename, file_bytes)
-            num_chunks, store = await asyncio.to_thread(build_vector_store, text, get_embeddings(), FAISS_INDEX_DIR)
+            num_chunks, store = await asyncio.to_thread(build_vector_store, text, embeddings, FAISS_INDEX_DIR)
             set_vector_store(store)
             # Topics grounded before this upload must be re-checked against the new document.
             TOPIC_GROUNDING_CACHE.clear()
