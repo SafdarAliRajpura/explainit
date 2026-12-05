@@ -4,7 +4,7 @@
 ### Turn Any Complex Idea into an Illustrated, Grounded 3-Panel Visual Explainer
 
 [![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com/)
-[![React](https://img.shields.io/badge/React_18-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://reactjs.org/)
+[![React](https://img.shields.io/badge/React_19-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://reactjs.org/)
 [![Vite](https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![Google Gemini](https://img.shields.io/badge/Google_Gemini-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://aistudio.google.com/)
@@ -25,8 +25,11 @@
 - **Honest Source Badges:** Only explainers backed by your document or Wikipedia are marked **Verified Source** (with a link to the Wikipedia article). An explainer built on a Gemini-written summary is labelled **AI-Generated Summary**, so learners know to double-check it.
 - **Local Document Ingestion:** Upload custom `.pdf` or `.txt` notes to explain proprietary architecture, textbooks, or research papers with non-blocking vector embedding via FAISS and `sentence-transformers`.
 
-### 2. 📐 Cohesive Vector Infographic Engine
-- **Kurzgesagt-Grade Visuals:** Strict geometric layout archetypes (Central Hero, Compare & Contrast, Sequential Pipeline, Cyclic Loops) guaranteeing clean diagrams with zero text collisions.
+### 2. 🎨 Animated Comic Panels
+- **Friendly Comic Style:** Each step is drawn as a bright comic panel (thick ink outlines, flat colours, a cute character with a speech bubble) that shows the idea happening, in plain everyday words.
+- **One Character, Three Panels:** The script describes a main character once, and every panel draws that same character, along with a concrete scene and a short line of dialogue.
+- **Gentle Animation:** Panels move with CSS only: floating characters, blinking eyes, flowing arrows, and bubbles that pop in. The model only tags parts (`a-bob`, `a-blink`, `a-flow`...); one shared stylesheet does the motion, and it stops for users who turn on "reduce motion". Readers can switch animation off, which shows a still PNG instead.
+- **Readable Text, Every Time:** After drawing, the backend widens speech bubbles and labels to fit their text, pulls text back inside the panel, moves bubbles out of the title area, and draws the "STEP n" title box itself.
 - **Session-Scoped Files:** Every explainer writes its own `{timestamp}_{id}_panel_n.svg/png` files, and LinkedIn posts only ever use that explainer's images.
 - **Safe SVG Output:** Gemini-written SVG is stripped of scripts, event handlers, `foreignObject` and external links, and `/images` is served with a strict Content-Security-Policy.
 
@@ -90,8 +93,8 @@ flowchart TD
         Script["3-Panel Structured Script"]
         LLM --> Script
         
-        subgraph Visuals ["Vector Infographic Engine"]
-            SVG["Dynamic SVG Synthesis\nGeometric Layout Archetypes"]
+        subgraph Visuals ["Animated Comic Panels"]
+            SVG["Comic SVG Drawing (3.5-flash, lite fallback)\nText fitting + CSS animation"]
             Raster["resvg-py + Pillow\nRGB PNG Rasterization"]
             Session["Session-Scoped Files\n{gen_id}_panel_{n}.svg/png"]
             SVG --> Raster --> Session
@@ -129,6 +132,7 @@ flowchart TD
 explainit/
 ├── backend/                         # FastAPI Application & ML Pipelines
 │   ├── main.py                      # Core API routes, LLM failover, SVG & session engine
+│   ├── panel_art.py                 # Comic art direction, text fitting and panel animation
 │   ├── ingest.py                    # PDF/Text extraction & atomic FAISS index build
 │   ├── requirements.txt             # Pinned runtime dependencies
 │   ├── requirements-dev.txt         # + pytest and pyflakes
@@ -209,6 +213,8 @@ LINKEDIN_CLIENT_SECRET=your_linkedin_client_secret
 LINKEDIN_REDIRECT_URI=http://localhost:8000/auth/linkedin/callback
 ```
 
+> **Free-tier note:** panels are drawn with `gemini-3.5-flash`, which the Gemini free tier allows only about 20 times a day (3 per explainer). After that, panels are drawn by the lite models automatically: still comic-style, just simpler. The backend reads Google's retry time and stops asking the rate-limited model until then.
+
 Start the backend server:
 ```bash
 python -m uvicorn main:app --port 8000
@@ -239,7 +245,7 @@ npm run dev
 | Endpoint | Method | Description |
 | :--- | :--- | :--- |
 | **`/`** | `GET` | Health check and backend status |
-| **`/generate`** | `POST` | Generates 3 panels with session-scoped SVGs & PNGs. `grounded` is `true` only for document/Wikipedia sources. Errors return 502/503 with a `detail` message |
+| **`/generate`** | `POST` | Generates 3 panels, each with a `title`, an animated SVG (`image_url`) and a still PNG (`static_image_url`). `grounded` is `true` only for document/Wikipedia sources. Errors return 502/503 with a `detail` message |
 | **`/upload-source`** | `POST` | Asynchronous non-blocking document upload (`.txt`, `.pdf` up to 15MB) |
 | **`/ask-panel`** | `POST` | Step-grounded Q&A tutor with follow-up suggestions in the target language. Returns 503 `{success: false}` if Gemini fails |
 | **`/translate-comic`** | `POST` | Translates all comic panels into any target language preserving technical depth |

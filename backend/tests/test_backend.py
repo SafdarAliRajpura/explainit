@@ -13,6 +13,7 @@ import ingest
 import main
 
 CLIENT_HEADER = {main.CLIENT_HEADER_NAME: main.CLIENT_HEADER_VALUE}
+REAL_INVOKE_ILLUSTRATION = main.invoke_illustration_model  # the autouse fixture stubs it out
 FAKE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800"><rect width="800" height="800" fill="#000"/></svg>'
 
 
@@ -27,17 +28,17 @@ def isolate_state(monkeypatch):
     main.TOPIC_GROUNDING_CACHE.clear()
     monkeypatch.setattr(main, "linkedin_session", {"access_token": None, "person_urn": None, "name": None})
     monkeypatch.setattr(main, "save_linkedin_session", lambda data: None)
+    # Panel drawings never reach the network in tests
+    monkeypatch.setattr(main, "invoke_illustration_model", lambda prompt: SimpleNamespace(content=FAKE_SVG))
     yield
     main.TOPIC_GROUNDING_CACHE.clear()
 
 
 def fake_llm(script=None, fail=False):
-    """Returns a stand-in for invoke_llm_with_retry that answers script and SVG prompts."""
+    """Returns a stand-in for invoke_llm_with_retry that answers with `script`."""
     def invoke(prompt, *args, **kwargs):
         if fail:
             raise RuntimeError("LLM unavailable")
-        if "Return ONLY raw valid XML" in prompt:
-            return SimpleNamespace(content=FAKE_SVG)
         return SimpleNamespace(content=script)
     return invoke
 
@@ -192,9 +193,190 @@ def test_generate_uses_requested_style(client, monkeypatch):
     seen = []
     monkeypatch.setattr(main, "fetch_universal_grounding", lambda topic: {"context": "c", "source_type": "wikipedia"})
     monkeypatch.setattr(main, "invoke_llm_with_retry", fake_llm(THREE_PANELS))
-    monkeypatch.setattr(main, "generate_topic_svg", lambda topic, n, cap, path, style="comic": (seen.append(style), open(path, "w").write(FAKE_SVG)))
+    monkeypatch.setattr(main, "generate_topic_svg", lambda topic, panel, path, style="comic", hero="": (seen.append(style), open(path, "w").write(FAKE_SVG)))
     assert client.post("/generate", json={"topic": "x", "style": "blueprint"}).status_code == 200
     assert seen == ["blueprint"] * 3
+
+
+def test_generate_passes_character_and_scene_plan_to_the_illustrator(client, monkeypatch):
+    script = json.dumps({"hero": "a cheerful orange octopus", "panels": [
+        {"caption": f"Step {i}.", "title": f"T{i}", "scene": f"scene {i}", "speech": f"hi {i}"} for i in (1, 2, 3)
+    ]})
+    prompts = []
+    monkeypatch.setattr(main, "fetch_universal_grounding", lambda topic: {"context": "c", "source_type": "wikipedia"})
+    monkeypatch.setattr(main, "invoke_llm_with_retry", fake_llm(script))
+    monkeypatch.setattr(main, "invoke_illustration_model", lambda prompt: (prompts.append(prompt), SimpleNamespace(content=FAKE_SVG))[1])
+    r = client.post("/generate", json={"topic": "Octopus"})
+    assert r.status_code == 200
+    assert len(prompts) == 3 and all("a cheerful orange octopus" in p for p in prompts)
+    assert any("scene 2" in p and '"hi 2"' in p for p in prompts)
+    for panel in r.json()["panels"]:
+        assert "scene" not in panel and "speech" not in panel  # drawing plan stays internal
+        assert panel["image_url"].split("?")[0].endswith(".svg")
+        assert panel["static_image_url"].split("?")[0].endswith(".png")
+
+
+def test_illustration_skips_rate_limited_models_for_a_while(monkeypatch):
+    calls = []
+
+    class Model:
+        def __init__(self, name):
+            self.name = name
+
+        def invoke(self, prompt):
+            calls.append(self.name)
+            if self.name == "first":
+                raise RuntimeError("429 RESOURCE_EXHAUSTED")
+            return SimpleNamespace(content="ok")
+
+    monkeypatch.setattr(main, "ILLUSTRATION_MODELS", [("first", 10, None), ("second", 10, None)])
+    monkeypatch.setattr(main, "_model_cooldown_until", {})
+    monkeypatch.setattr(main, "_get_chat_model", lambda name, **kw: Model(name))
+    assert REAL_INVOKE_ILLUSTRATION("p").content == "ok"
+    assert REAL_INVOKE_ILLUSTRATION("p").content == "ok"
+    assert calls == ["first", "second", "second"]  # the 429'd model is skipped on the next panel
+    assert 50 < main._model_cooldown_until["first"] - time.monotonic() <= main.RATE_LIMIT_COOLDOWN_SEC
+
+
+def test_daily_quota_429_uses_googles_retry_delay(monkeypatch):
+    class Model:
+        def invoke(self, prompt):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED {'retryDelay': '80724s'}")
+    monkeypatch.setattr(main, "ILLUSTRATION_MODELS", [("flash", 10, None)])
+    monkeypatch.setattr(main, "_model_cooldown_until", {})
+    monkeypatch.setattr(main, "_get_chat_model", lambda name, **kw: Model())
+    with pytest.raises(RuntimeError):
+        REAL_INVOKE_ILLUSTRATION("p")
+    assert main._model_cooldown_until["flash"] - time.monotonic() > 5 * 3600  # capped at 6 hours
+
+
+# ── Panel animation ──────────────────────────────────────────────────────────
+
+def test_animation_wraps_tagged_parts_and_injects_one_stylesheet():
+    import panel_art
+    raw = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">'
+        '<style>@keyframes x{to{opacity:0}} .q{animation:x 1s;fill:red} .t{font-family:Trebuchet MS}</style>'
+        '<defs><pattern id="p"><circle class="a-spin" r="2"/></pattern></defs>'
+        '<g class="a-bob hero" transform="translate(300 200)"><circle r="50"/></g>'
+        '<text class="a-pop a-shake a-d2" x="10" y="10">POP!</text>'
+        '<path class="a-flow" d="M0 0 L10 10"/>'
+        '</svg>'
+    )
+    out = panel_art.add_panel_animation(raw)
+    root = ET.fromstring(out)
+    ns = "{http://www.w3.org/2000/svg}"
+    ours, model_css = root.findall(f"{ns}style")
+    assert "@keyframes ex-bob" in ours.text and "prefers-reduced-motion" in ours.text
+    # The model's own CSS keeps its fonts and fills but loses its animation
+    assert "fill:red" in model_css.text and "font-family:Trebuchet MS" in model_css.text
+    assert "@keyframes" not in model_css.text and "animation" not in model_css.text
+    # The element keeps its own transform; the animation runs on a wrapper group
+    bob = root.find(f"{ns}g[@class='a-bob']")
+    assert bob is not None and bob[0].get("transform") == "translate(300 200)" and bob[0].get("class") == "hero"
+    # Two motions on one element become nested wrappers sharing the delay
+    pop = root.find(f"{ns}g[@class='a-pop a-d2']")
+    assert pop is not None and pop[0].get("class") == "a-shake a-d2" and pop[0][0].tag == f"{ns}text"
+    # Nothing inside <defs> is animated
+    assert root.find(f".//{ns}pattern/{ns}g") is None and root.find(f".//{ns}pattern/{ns}circle").get("class") is None
+
+
+def test_panel_falls_back_to_an_animated_drawing_when_models_fail(monkeypatch, tmp_path):
+    def broken(prompt):
+        raise RuntimeError("all models down")
+    monkeypatch.setattr(main, "invoke_illustration_model", broken)
+    path = tmp_path / "p.svg"
+    main.generate_topic_svg("Octopus & friends", {"panel_number": 2, "caption": "R&D <b>" * 20}, str(path))
+    out = path.read_text()
+    ET.fromstring(out)
+    assert "@keyframes" in out and 'class="a-bob"' in out
+
+
+def test_text_fitting_widens_boxes_and_keeps_text_inside_the_panel():
+    import panel_art
+    raw = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">'
+        '<g><rect x="300" y="200" width="120" height="60"/>'
+        '<text x="360" y="240" font-size="28" text-anchor="middle">Now you see me, now you do not!</text></g>'
+        '<g transform="translate(700 400) rotate(-10)"><text x="0" y="0" font-size="60" font-weight="800">WHOOSH!</text></g>'
+        '</svg>'
+    )
+    root = ET.fromstring(panel_art.fit_text_boxes(raw))
+    ns = "{http://www.w3.org/2000/svg}"
+    rect = root.find(f"{ns}g/{ns}rect")
+    text = root.find(f"{ns}g/{ns}text")
+    width_needed = panel_art.text_width("Now you see me, now you do not!", 28)
+    assert float(rect.get("width")) >= width_needed + 30            # bubble grew to fit
+    assert float(rect.get("x")) >= panel_art.EDGE                    # and stays inside
+    assert float(rect.get("x")) + float(rect.get("width")) <= 800 - panel_art.EDGE + 1
+    assert float(rect.get("x")) < float(text.get("x")) < float(rect.get("x")) + float(rect.get("width"))
+    whoosh = root.findall(f"{ns}g")[1].find(f"{ns}text")
+    right_edge = 700 + float(whoosh.get("x")) + panel_art.text_width("WHOOSH!", float(whoosh.get("font-size")), bold=True)
+    assert right_edge <= 800 - panel_art.EDGE + 1                    # sound word pulled back in
+
+
+def test_ellipse_bubbles_grow_to_fit_their_text():
+    import panel_art
+    raw = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800"><g>'
+        '<ellipse cx="400" cy="400" rx="90" ry="40"/>'
+        '<text x="400" y="395" font-size="26" text-anchor="middle"><tspan x="400" dy="0">Let us fan away</tspan>'
+        '<tspan x="400" dy="32">the extra water!</tspan></text></g></svg>'
+    )
+    root = ET.fromstring(panel_art.fit_text_boxes(raw))
+    e = root.find(".//{http://www.w3.org/2000/svg}ellipse")
+    half_w = panel_art.text_width("the extra water!", 26) / 2
+    rx, ry = float(e.get("rx")), float(e.get("ry"))
+    assert (half_w / rx) ** 2 + (30 / ry) ** 2 <= 1  # the text block's corners are inside
+
+
+def test_overflowing_path_bubbles_are_redrawn_as_boxes_that_fit():
+    import panel_art
+    d = "M-150,-50 C-150,-70 -130,-70 0,-70 C130,-70 150,-70 150,-50 C150,-30 40,-30 40,-30 L20,0 L10,-30 C-130,-30 -150,-30 -150,-50 Z"
+    raw = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800"><g transform="translate(400 300)">'
+        f'<path d="{d}" transform="translate(4, 4)" fill="#000"/><path d="{d}" fill="#FFF" stroke="#111" stroke-width="4"/>'
+        '<text x="0" y="-44" font-size="26" text-anchor="middle"><tspan x="0" dy="0">Let us fan away the</tspan>'
+        '<tspan x="0" dy="30">extra water!</tspan></text></g></svg>'
+    )
+    root = ET.fromstring(panel_art.fit_text_boxes(raw))
+    ns = "{http://www.w3.org/2000/svg}"
+    rects = [r for r in root.iter(f"{ns}rect") if r.get("rx") == "24"]
+    assert len(rects) == 2                                        # bubble and its shadow
+    main_box = [r for r in rects if r.get("fill") == "#FFF"][0]
+    assert float(main_box.get("width")) >= panel_art.text_width("Let us fan away the", 26) + 30
+    assert float(main_box.get("height")) >= 26 + 30
+    assert main_box.get("stroke") == "#111"                       # keeps the original look
+    assert panel_art.path_bbox(d) == (-150.0, -70.0, 150.0, 0.0)
+
+
+def test_bubbles_in_the_title_area_move_below_it_with_their_tail():
+    import panel_art
+    raw = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">'
+        '<g id="bubble"><rect x="200" y="60" width="400" height="80"/><path d="M380 140 L400 180 L420 140"/>'
+        '<text x="400" y="110" font-size="26" text-anchor="middle">Hello there</text></g>'
+        '<text id="loose" x="60" y="90" font-size="40">ZAP!</text>'
+        '</svg>'
+    )
+    out = panel_art.fit_text_boxes(raw, avoid=(0, 0, 300, 130))
+    root = ET.fromstring(out)
+    bubble = root.find(".//*[@id='bubble']")
+    assert bubble.get("transform", "").startswith("translate(0 ")          # whole bubble, tail included
+    assert 60 + float(bubble.get("transform").split()[1].rstrip(")")) >= 130
+    assert float(root.find(".//*[@id='loose']").get("y")) - 40 * 0.82 >= 130  # loose text moved down
+
+
+def test_every_panel_gets_a_title_box_that_fits():
+    import panel_art
+    out = panel_art.finish_panel_svg(FAKE_SVG, 3, "A really quite long title for a tiny box", "comic", main.STYLE_CONFIGS["comic"])
+    root = ET.fromstring(out)
+    ns = "{http://www.w3.org/2000/svg}"
+    texts = ["".join(t.itertext()) for t in root.iter(f"{ns}text")]
+    assert "STEP 3" in texts and any(t.startswith("A really") for t in texts)
+    heading = [t for t in root.iter(f"{ns}text") if "".join(t.itertext()).startswith("A really")][0]
+    box_width = max(float(r.get("width")) for r in root.iter(f"{ns}rect") if r.get("x") == "24")
+    assert panel_art.text_width(heading.text, float(heading.get("font-size")), bold=True) + 40 <= box_width <= 560
 
 
 # ── Tutor and LinkedIn copy report failures honestly ─────────────────────────

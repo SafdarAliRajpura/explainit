@@ -23,7 +23,7 @@ const LOADING_MESSAGES = [
 
 ];
 
-const GENERATE_TIMEOUT_MS = 120000;
+const GENERATE_TIMEOUT_MS = 150000; // script + three illustrated panels; drawing can take up to ~80s
 
 // Only these source types are real documents; anything else is an LLM-written summary.
 const GROUNDED_SOURCE_TYPES = ['local_document', 'wikipedia'];
