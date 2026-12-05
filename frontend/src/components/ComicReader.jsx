@@ -84,11 +84,23 @@ const ChevronRight = () => (
   </svg>
 );
 
+const ANIMATE_PREF_KEY = 'explainit.animatePanels';
+
+function readAnimatePref() {
+  try {
+    return localStorage.getItem(ANIMATE_PREF_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
 export default function ComicReader({ panels, topic, sourceCitation, grounded = false, onReset }) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const [showQuiz, setShowQuiz] = useState(false);
   const [isZoomed, setIsZoomed] = useState(false);
+  // Animated SVG panels by default; the still PNG when the reader turns motion off
+  const [animatePanels, setAnimatePanels] = useState(readAnimatePref);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [showShareStudio, setShowShareStudio] = useState(false);
   const [showTutorDrawer, setShowTutorDrawer] = useState(false);
@@ -189,17 +201,35 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
     ? panels
     : (translations[activeLang.code] || panels);
 
+  const panelSrc = useCallback(
+    (p) => (!animatePanels && p?.static_image_url) || p?.image_url,
+    [animatePanels]
+  );
+
+  const toggleAnimation = () => {
+    setAnimatePanels((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(ANIMATE_PREF_KEY, next ? 'on' : 'off');
+      } catch {
+        // Storage can be unavailable (private mode); the choice still applies for this visit
+      }
+      return next;
+    });
+  };
+
   // Eagerly prefetch panels 2 & 3 into browser memory for 60fps instant transitions
   useEffect(() => {
     if (panels && panels.length > 0) {
       panels.forEach((p) => {
-        if (p?.image_url) {
+        const src = panelSrc(p);
+        if (src) {
           const img = new Image();
-          img.src = p.image_url;
+          img.src = src;
         }
       });
     }
-  }, [panels]);
+  }, [panels, panelSrc]);
 
   const pollTimerRef = useRef(null);
   const popupRef = useRef(null);
@@ -617,11 +647,32 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
                 className="w-full h-full relative flex items-center justify-center"
               >
                 <img 
-                  key={currentPanel.image_url}
-                  src={currentPanel.image_url}
+                  key={panelSrc(currentPanel)}
+                  src={panelSrc(currentPanel)}
                   alt={t('panelImageAlt', { num: currentIndex + 1 })}
                   className="w-full h-full object-cover select-none"
                 />
+
+                {/* Animation on/off */}
+                {currentPanel.static_image_url && (
+                  <button
+                    onClick={toggleAnimation}
+                    aria-pressed={animatePanels}
+                    className="absolute top-3 right-3 z-10 px-2.5 py-1.5 rounded-lg bg-[#15171A]/90 hover:bg-[#262930] border border-[#262930] text-[#8B8D93] hover:text-accent transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent cursor-pointer shadow-lg backdrop-blur-sm flex items-center gap-1.5 text-xs font-medium"
+                    title={animatePanels ? t('stopAnimation') : t('playAnimation')}
+                  >
+                    {animatePanels ? (
+                      <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
+                      </svg>
+                    ) : (
+                      <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M8 5.5v13l10.5-6.5z" />
+                      </svg>
+                    )}
+                    <span>{t('animatePanels')}</span>
+                  </button>
+                )}
 
                 {/* Full Resolution Expand Button */}
                 <button
@@ -720,6 +771,11 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
                     </button>
                   </div>
                 </div>
+                {currentPanel?.title && (
+                  <h3 className="text-accent text-lg md:text-xl font-semibold mb-3">
+                    {currentPanel.title}
+                  </h3>
+                )}
                 <p className="font-fraunces text-2xl md:text-3xl lg:text-4xl text-text-primary leading-[1.4]">
                   {currentPanel?.caption}
                 </p>
@@ -842,8 +898,8 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
               
               <div className="w-full flex-1 flex items-center justify-center overflow-hidden my-2">
                 <img 
-                  key={currentPanel.image_url}
-                  src={currentPanel.image_url} 
+                  key={panelSrc(currentPanel)}
+                  src={panelSrc(currentPanel)} 
                   alt={t('panelImageAlt', { num: currentIndex + 1 })}
                   className="max-h-[75vh] w-auto max-w-full object-contain rounded-xl"
                 />

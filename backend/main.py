@@ -19,6 +19,7 @@ from fastapi.responses import RedirectResponse, HTMLResponse, JSONResponse
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from ingest import extract_text_from_file, build_vector_store
+from panel_art import build_panel_prompt, finish_panel_svg, INK, PAPER
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -143,25 +144,86 @@ LLM_CALL_TIMEOUT_SEC = 25
 _chat_model_cache = {}
 _chat_model_cache_lock = threading.Lock()
 
-def _get_chat_model(model_name: str, temperature: float = 0.4):
+def _get_chat_model(model_name: str, temperature: float = 0.4, timeout_sec: int = LLM_CALL_TIMEOUT_SEC,
+                    thinking_level: Optional[str] = None):
     """Reuses persistent model instances to keep HTTP connection pools active."""
-    key = (model_name, temperature)
+    key = (model_name, temperature, timeout_sec, thinking_level)
     with _chat_model_cache_lock:
         if key not in _chat_model_cache:
             # Bound each HTTP call and disable the client's own retry loop (default: 6 retries,
-            # no timeout). Failover and retries are handled by invoke_llm_with_retry, so a
-            # call abandoned by the hard timeout can't keep retrying in the background.
+            # no timeout). Failover and retries are handled by the callers, so a call
+            # abandoned by the hard timeout can't keep retrying in the background.
+            kwargs = {}
+            if thinking_level:
+                kwargs["thinking_config"] = {"thinking_level": thinking_level}
             _chat_model_cache[key] = ChatGoogleGenerativeAI(
                 model=model_name,
                 temperature=temperature,
-                timeout=LLM_CALL_TIMEOUT_SEC - 2,
+                timeout=timeout_sec - 2,
                 max_retries=0,
+                **kwargs,
             )
         return _chat_model_cache[key]
 
 def _call_model_single(model_name: str, prompt: str):
     model = _get_chat_model(model_name, temperature=0.4)
     return model.invoke(prompt)
+
+# Panel illustrations: the full Flash model draws far better pictures than the
+# lite models; with "low" thinking it answers in ~20-30s instead of 90s+.
+# The others are fallbacks when it is slow, busy or rate-limited.
+ILLUSTRATION_MODELS = [
+    # (model, per-call timeout in seconds, thinking level)
+    ("gemini-3.5-flash", 45, "low"),
+    ("gemini-flash-lite-latest", 20, None),
+    ("gemini-3.5-flash-lite", 20, None),
+    ("gemini-3.8-flash", 30, "low"),
+]
+ILLUSTRATION_BUDGET_SEC = 80      # per panel, so /generate stays inside the frontend timeout
+RATE_LIMIT_COOLDOWN_SEC = 60      # skip a model this long after it answers 429
+_model_cooldown_until: Dict[str, float] = {}
+_model_cooldown_lock = threading.Lock()
+
+def invoke_illustration_model(prompt: str):
+    """
+    One attempt per illustration model, in order, within an overall time budget.
+    A model that is rate-limited (429) is skipped by every panel for a minute,
+    so the three panels don't each wait on the same exhausted quota.
+    """
+    deadline = time.monotonic() + ILLUSTRATION_BUDGET_SEC
+    last_error: Exception = RuntimeError("no illustration model was available")
+    for model_name, timeout_sec, thinking_level in ILLUSTRATION_MODELS:
+        with _model_cooldown_lock:
+            cooling = _model_cooldown_until.get(model_name, 0) > time.monotonic()
+        if cooling:
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining < 8:
+            break
+        timeout_sec = int(min(timeout_sec, remaining))
+        model = _get_chat_model(model_name, temperature=0.7, timeout_sec=timeout_sec, thinking_level=thinking_level)
+        print(f"[LLM] Illustration request to '{model_name}' (timeout: {timeout_sec}s)...", flush=True)
+        try:
+            return invoke_with_hard_timeout(model.invoke, (prompt,), timeout_sec=timeout_sec)
+        except Exception as e:
+            last_error = e
+            message = str(e)
+            if "429" in message or "RESOURCE_EXHAUSTED" in message:
+                # Google says how long to wait: about a minute for the per-minute limit,
+                # hours once the free tier's daily limit (20 a day for Flash) is used up.
+                m = re.search(r"retryDelay['\"]?\s*:\s*['\"]?(\d+)", message)
+                wait = min(max(int(m.group(1)), RATE_LIMIT_COOLDOWN_SEC), 6 * 3600) if m else RATE_LIMIT_COOLDOWN_SEC
+                with _model_cooldown_lock:
+                    _model_cooldown_until[model_name] = time.monotonic() + wait
+            print(f"[LLM] Illustration model '{model_name}' failed: {message[:160]}. Trying the next one...", flush=True)
+    raise last_error
+
+def llm_text(response) -> str:
+    """The plain text of a chat model reply (content can be a string or a list of parts)."""
+    content = response.content
+    if isinstance(content, list):
+        return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
+    return str(content)
 
 def invoke_with_hard_timeout(func, args, timeout_sec=25):
     """
@@ -240,547 +302,18 @@ def invoke_llm_with_retry(prompt: str, max_retries: int = 2, timeout_per_call: i
 
     raise last_error
 
-def detect_topic_domain(topic: str, caption: str) -> dict:
-    """
-    Accurately classifies the topic and caption into its genuine subject domain using
-    robust word-boundary regex matching to prevent false triggers (e.g. 'generation' matching 'gene').
-    Provides authentic color palettes, lighting, and domain-accurate visual guidelines.
-    """
-    combined = f"{topic} {caption}".lower()
-
-    # 1. History, Politics, Society, Governance & Humanities
-    history_pattern = re.compile(
-        r'\b(history|historical|revolutions?|french revolution|monarch(y|s)?|kings?|queens?|guillotine|bastille|'
-        r'parliaments?|constitutions?|democrac(y|ies)|feudalism|renaissance|medieval|wars?|battles?|rebellions?|'
-        r'declarations?|civil wars?|empires?|treat(y|ies)|politics|political|governments?|senates?|republics?|'
-        r'citizens?|dynast(y|ies)|colonial|revolts?|rights of man|third estate|estates-general|nobility|clergy|'
-        r'liberty|reign of terror)\b',
-        re.IGNORECASE
-    )
-    if history_pattern.search(combined):
-        return {
-            "domain": "HISTORY, POLITICS & SOCIETY",
-            "bg_color": "#0F1117",
-            "primary_accent": "#F59E0B",  # Royal gold
-            "secondary_accent": "#EF4444", # Revolutionary crimson
-            "tertiary_accent": "#3B82F6",  # Steel blue
-            "visual_guidance": """
-- VISUAL STORYTELLING (HISTORY, POLITICS & SOCIETY):
-  * Make it visually authentic to human history, social movements, and governance!
-  * For Monarchy & Power: Draw classical ornate thrones, royal crowns, classical stone pillars/palaces, or scales of justice.
-  * For The Third Estate / Commoners: Draw stylized citizen assemblies, raised protest banners, or breaking chains of feudal bondage.
-  * For Turning Points & Revolution: Draw fortress battlements (like the Bastille), rising pressure gauges of inequality, or storming gates.
-  * For Documents & Rights: Draw parchment scrolls with wax seals, quill pens, written decrees, and declarations of liberty.
-  * ABSOLUTE PROHIBITION: Absolutely NO plants or leaves, NO spaceships, NO cosmic spheres or quantum energy rings!
-"""
-        }
-
-    # 2. Economics, Finance, Trade & Commerce
-    econ_pattern = re.compile(
-        r'\b(econom(y|ics|ic)|inflation|deflation|supply and demand|stock markets?|cryptocurrenc(y|ies)|'
-        r'interest rates?|bank(s|ing)?|currenc(y|ies)|recessions?|gdp|monopol(y|ies)|market balance|trade deficit|'
-        r'liquidity|investors?|fiscal|central banks?|treasury|commerce|capitalism)\b',
-        re.IGNORECASE
-    )
-    if econ_pattern.search(combined):
-        return {
-            "domain": "ECONOMICS & FINANCE",
-            "bg_color": "#0B132B",
-            "primary_accent": "#10B981",  # Emerald wealth/growth
-            "secondary_accent": "#F43F5E", # Coral deficit/pressure
-            "tertiary_accent": "#F59E0B",  # Golden coin/value
-            "visual_guidance": """
-- VISUAL STORYTELLING (ECONOMICS & FINANCE):
-  * Make market forces and commercial mechanisms intuitive!
-  * For Supply vs Demand: Draw physical balance scales with goods on one side and buyers on the other.
-  * For Inflation & Currency: Draw expanding price tags, coins flowing through vaults, or clear rising/falling trend curves.
-  * For Trade: Draw interconnected trade routes, merchant vessels, or factory production conveyors.
-  * ABSOLUTE PROHIBITION: NO random leaves or plants, NO quantum cosmic waves!
-"""
-        }
-
-    # 3. Biology, Ecology, Medicine & Life Sciences
-    bio_pattern = re.compile(
-        r'\b(photosynthesis|chloroplasts?|chlorophyll|thylakoids?|botany|plant cells?|dna double helix|dna replication|'
-        r'crispr|enzymes?|glucose synthesis|mitochondria|cellular respiration|bacteria|vir(us|uses)|vaccines?|antibodies|'
-        r'immune systems?|pathogens?|cell divisions?|mitosis|meiosis|calvin cycle|biological organisms?|cellular cutaways?)\b',
-        re.IGNORECASE
-    )
-    if bio_pattern.search(combined):
-        return {
-            "domain": "BIOLOGY & LIFE SCIENCES",
-            "bg_color": "#0B1410",
-            "primary_accent": "#10B981",  # Emerald leaf green
-            "secondary_accent": "#F59E0B", # Radiant sunlight amber
-            "tertiary_accent": "#38BDF8",  # Clear water cyan
-            "visual_guidance": """
-- VISUAL STORYTELLING (BIOLOGY & LIFE SCIENCES):
-  * Make living biological systems intuitive, tangible, and friendly!
-  * For Photosynthesis/Botany: Draw a radiant golden Sun (☀️), a vibrant green leaf (🍃) with clean cutaway, clear water droplets (💧 'Water In'), oxygen bubbles (🫧 'Oxygen Out'), and sugar food energy stars ('Plant Sugar').
-  * For Genetics/Cells: Draw twisting colorful DNA ladder rungs, clean cell membrane compartments, or lock-and-key enzyme docking.
-  * For Immunity: Draw Y-shaped antibody shields neutralizing spike virus particles.
-  * FORBIDDEN: NO dense biochemical pathway abbreviations (no Cyt b6f, PS II), NO complex organic chemistry formulas.
-"""
-        }
-
-    # 4. Computer Science, AI, Algorithms & Software
-    cs_pattern = re.compile(
-        r'\b(rag|retrieval augmented|gans?|generative adversarial|llms?|large language models?|neural networks?|'
-        r'deep learning|machine learning|artificial intelligence|transformers?|vector embeddings?|vector databases?|'
-        r'faiss|blockchains?|docker containers?|kubernetes|compilers?|operating systems?|software architecture|'
-        r'api endpoints?|cloud computing|database index|algorithms?|generators?|discriminators?)\b',
-        re.IGNORECASE
-    )
-    if cs_pattern.search(combined):
-        return {
-            "domain": "COMPUTER SCIENCE & AI",
-            "bg_color": "#15171A",
-            "primary_accent": "#38BDF8",  # Cyber cyan
-            "secondary_accent": "#E8A33D", # Warm amber gold
-            "tertiary_accent": "#10B981",  # Emerald verification check
-            "visual_guidance": """
-- VISUAL STORYTELLING (COMPUTER SCIENCE & AI):
-  * Use practical, intuitive visual analogies!
-  * For Queries: Draw a user speech bubble with a question mark or search bar.
-  * For Search/Retrieval: Draw a focused magnifying glass or scanner illuminating matching cards in an indexed book archive.
-  * For Generation/Output: Draw an accurate verified answer document with green checkmark citation badges.
-  * For Neural Networks / GANs: Draw connected layers of nodes or creator/inspector icons with flowing signal arrows.
-  * FORBIDDEN: NO dense code blocks, NO mathematical matrix equations.
-"""
-        }
-
-    # 5. Physics, Chemistry, Astronomy & Energy
-    physics_pattern = re.compile(
-        r'\b(nuclear fusion|nuclear fission|quantum mechanics?|black holes?|gravity well|gravitational|electron shells?|'
-        r'electromagnetic|thermodynamics|laser beams?|chemical bonds?|covalent bonds?|ionic bonds?|'
-        r'supernovas?|exoplanets?|plasma physics|astronomy|particle physics|superconductors?|'
-        r'general relativity|special relativity|radioactivity|subatomic|photon rays?|atomic nuclei|atoms?)\b',
-        re.IGNORECASE
-    )
-    if physics_pattern.search(combined):
-        return {
-            "domain": "PHYSICS & SPACE",
-            "bg_color": "#0B0F19",
-            "primary_accent": "#A855F7",  # Cosmic violet
-            "secondary_accent": "#06B6D4", # Electric cyan
-            "tertiary_accent": "#F59E0B",  # Energy amber
-            "visual_guidance": """
-- VISUAL STORYTELLING (PHYSICS, ENERGY & SPACE):
-  * Draw physical, recognizable visual metaphors: orbiting electron shells, magnetic field loops with North/South poles, laser prisms splitting light beams, or gravitational orbital paths.
-  * Use clear spatial comparisons: before vs after, attract vs repel, hot vs cold.
-  * FORBIDDEN: NO calculus differential equations, NO tensor formulas, NO obscure wavefunctions.
-"""
-        }
-
-    # 6. Default / Practical Everyday Mechanism
-    return {
-        "domain": "PRACTICAL PROCESS & MECHANISM",
-        "bg_color": "#15171A",
-        "primary_accent": "#E8A33D",  # Warm amber
-        "secondary_accent": "#38BDF8", # Sky cyan
-        "tertiary_accent": "#10B981",  # Emerald green
-        "visual_guidance": f"""
-- VISUAL STORYTELLING (PRACTICAL PROCESS):
-  * Draw clean, friendly real-world objects and physical mechanisms illustrating '{topic}'.
-  * Focus directly on this panel's specific action: '{caption}'.
-  * Show a clear visual progression: Input/Cause -> Action/Transformation -> Output/Result with bold arrows.
-  * NEVER draw random leaves or cosmic particles unless specifically relevant to '{topic}'.
-"""
-    }
-
-def detect_layout_archetype(topic: str, caption: str, panel_num: int, prim: str, sec: str, tert: str, card_bg: str = "#161B26", sub_bg: str = "#0F1117", text_col: str = "#F2F1ED") -> dict:
-    """
-    Selects a distinct, creative, domain-authentic geometric layout archetype for each panel.
-    Guarantees that every panel in the 3-panel sequence has a UNIQUE creative visual structure:
-    - Panel 1: Input / Setup / Query Interface (The Starting Point)
-    - Panel 2: Deep Mechanism / Radar / Transformation Matrix (The Core Engine)
-    - Panel 3: Verified Synthesis / Certificate / Payoff (The Grounded Result)
-    """
-    combined = f"{topic} {caption}".lower()
-    domain_info = detect_topic_domain(topic, caption)
-    domain_name = domain_info["domain"]
-
-    # 1. SPECIFIC STRUCTURAL OVERRIDES (If explicitly requested in caption)
-    tier_pattern = re.compile(
-        r'(three estates|3 estates|first estate|second estate|third estate|estates|hierarchy|hierarchical|'
-        r'social classes|pyramid|strata|layered|solid.*liquid.*gas|three states|troposphere|stratosphere|3 tiers|three tiers)',
-        re.IGNORECASE
-    )
-    if tier_pattern.search(combined):
-        return {
-            "archetype_name": "STACKED_3_TIERS",
-            "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: STACKED_3_TIERS (3 Distinct Cards Stacked Vertically)
-  The concept describes 3 distinct classes, tiers, states, or layers. You MUST draw all 3 distinct cards:
-  * Top Card (Tier 1 - 1st Estate / Clergy / Top Layer):
-    - Container: <rect x="180" y="150" width="440" height="90" rx="12" fill="{card_bg}" stroke="{prim}" stroke-width="2"/>
-    - Left Icon: A church/cross/clergy icon centered at (cx: 230, cy: 195)
-    - Right Text Block:
-      * Card Title: <text x="280" y="185" fill="{text_col}" font-size="18" font-weight="700">1st Estate: Clergy</text>
-      * Pill Badge: <rect x="280" y="200" width="180" height="26" rx="6" fill="#10B981" opacity="0.2"/>
-                    <text x="370" y="217" fill="#10B981" font-size="12" font-weight="700" text-anchor="middle">0% Taxes • Privileged</text>
-  * Middle Card (Tier 2 - 2nd Estate / Nobility / Middle Layer):
-    - Container: <rect x="140" y="265" width="520" height="90" rx="12" fill="{card_bg}" stroke="{sec}" stroke-width="2"/>
-    - Left Icon: A crown/sword/castle icon centered at (cx: 190, cy: 310)
-    - Right Text Block:
-      * Card Title: <text x="240" y="300" fill="{text_col}" font-size="18" font-weight="700">2nd Estate: Nobility</text>
-      * Pill Badge: <rect x="240" y="315" width="180" height="26" rx="6" fill="#10B981" opacity="0.2"/>
-                    <text x="330" y="332" fill="#10B981" font-size="12" font-weight="700" text-anchor="middle">0% Taxes • Feudal Rights</text>
-  * Crushing Burden Arrow (Middle to Bottom):
-    - A bold dashed red downward arrow: <path d="M 400 365 L 400 425" stroke="#EF4444" stroke-width="8" stroke-dasharray="8 6"/> with arrowhead at (400, 435).
-    - Centered Arrow Pill: <rect x="325" y="385" width="150" height="28" rx="6" fill="{sub_bg}" stroke="#EF4444" stroke-width="2"/>
-      <text x="400" y="404" fill="#EF4444" font-size="12" font-weight="700" text-anchor="middle">100% TAX BURDEN</text>
-  * Bottom Card (Tier 3 - 3rd Estate / Commoners - 97% of population bearing the weight):
-    - Container: <rect x="80" y="445" width="640" height="150" rx="14" fill="{card_bg}" stroke="{tert}" stroke-width="2.5"/>
-    - Left Graphics: 4-5 worker/peasant person silhouettes in a row (cx: 140, 200, 260, 320, cy: 500)
-    - Right Text Block:
-      * Card Title: <text x="410" y="495" fill="{text_col}" font-size="22" font-weight="800">3rd Estate: Commoners</text>
-      * Description Pill: <rect x="410" y="515" width="260" height="32" rx="8" fill="#EF4444" opacity="0.2"/>
-        <text x="540" y="536" fill="#EF4444" font-size="13" font-weight="700" text-anchor="middle">97% of People • Pays All Taxes</text>
-  * Bottom Summary Pill:
-    - <rect x="120" y="650" width="560" height="46" rx="23" fill="{card_bg}" stroke="{sec}" stroke-width="1.5"/>
-    - <text x="400" y="678" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Deep Inequality: The majority worked to fund the elite</text>
-"""
-        }
-
-    # 2. COMPUTER SCIENCE, AI & ALGORITHMS (RAG, GANs, LLMs, Neural Nets)
-    if domain_name == "COMPUTER SCIENCE & AI":
-        if panel_num == 1:
-            return {
-                "archetype_name": "CS_INPUT_QUERY_INTERFACE",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: CS_INPUT_QUERY_INTERFACE (User Query Interface & Input Flow)
-  Focus EXCLUSIVELY on the user's question, prompt, or starting request. DO NOT draw the whole pipeline!
-  * Top Card (User Query Dialogue Card):
-    - Container: <rect x="90" y="160" width="620" height="180" rx="16" fill="{card_bg}" stroke="{prim}" stroke-width="2"/>
-    - Speech Bubble / Search Icon: Centered at (cx: 170, cy: 250) with clean dialogue bubble shape and question mark '?'.
-    - Query Label: <text x="240" y="215" fill="{text_col}" font-size="20" font-weight="800">User Prompt / Query</text>
-    - Mock Input Field: <rect x="240" y="235" width="430" height="48" rx="10" fill="{sub_bg}" stroke="{sec}" stroke-width="1.5"/>
-      <text x="260" y="265" fill="{prim}" font-size="14" font-family="monospace">"What are the verified facts about this topic?"</text>
-    - Subtext Badge: <rect x="240" y="295" width="160" height="24" rx="12" fill="{prim}" opacity="0.2"/>
-      <text x="320" y="311" fill="{prim}" font-size="11" font-weight="700" text-anchor="middle">Input Intent &amp; Search</text>
-  * Central Connecting Pulse:
-    - Downward signal arrow from (400, 345) to (400, 420) with dashed stroke="{prim}" stroke-width="4".
-    - Pulse indicator: <circle cx="400" cy="382" r="16" fill="{sub_bg}" stroke="{prim}" stroke-width="2"/>
-      <text x="400" y="387" fill="{prim}" font-size="14" font-weight="800" text-anchor="middle">↓</text>
-  * Bottom Card (Knowledge Pool / Target Corpus):
-    - Container: <rect x="90" y="420" width="620" height="210" rx="16" fill="{card_bg}" stroke="{sec}" stroke-width="2"/>
-    - Left Graphic: Stacked index book / vector database cube grid at (cx: 200, cy: 520).
-    - Right Text Block:
-      * Section Title: <text x="310" y="480" fill="{text_col}" font-size="20" font-weight="800">Unstructured Knowledge Base</text>
-      * Status Pills:
-        <rect x="310" y="505" width="220" height="30" rx="8" fill="{sec}" opacity="0.2"/>
-        <text x="420" y="525" fill="{sec}" font-size="13" font-weight="700" text-anchor="middle">Indexed Document Library</text>
-        <rect x="310" y="545" width="220" height="30" rx="8" fill="#3B82F6" opacity="0.2"/>
-        <text x="420" y="565" fill="#3B82F6" font-size="13" font-weight="700" text-anchor="middle">Awaiting Targeted Search</text>
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="{sec}" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Step 1: The user initiates a query that requires accurate retrieval</text>
-"""
-            }
-        elif panel_num == 2:
-            return {
-                "archetype_name": "CS_VECTOR_RADAR_SCANNER",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: CS_VECTOR_RADAR_SCANNER (Vector Embedding & Search Scanner)
-  Focus EXCLUSIVELY on the search, scanning, and chunk comparison mechanism!
-  * Left Column (Query Vector Beacon):
-    - Container: <rect x="60" y="160" width="200" height="460" rx="16" fill="{card_bg}" stroke="{sec}" stroke-width="2"/>
-    - Header Badge: <rect x="85" y="185" width="150" height="28" rx="14" fill="{sec}" opacity="0.2"/>
-      <text x="160" y="204" fill="{sec}" font-size="12" font-weight="700" text-anchor="middle">QUERY EMBEDDING</text>
-    - Icon: Mathematical vector arrow / beacon emitting scanner rays centered at (cx: 160, cy: 330).
-    - Status Badge: <rect x="80" y="460" width="160" height="32" rx="8" fill="{sub_bg}" stroke="{sec}" stroke-width="1.5"/>
-      <text x="160" y="481" fill="{text_col}" font-size="13" font-weight="700" text-anchor="middle">Semantic Vector [v]</text>
-  * Center Column (Vector Radar Space / Scanner Matrix):
-    - Container: <rect x="280" y="160" width="240" height="460" rx="16" fill="{card_bg}" stroke="{prim}" stroke-width="2"/>
-    - Header Badge: <rect x="310" y="185" width="180" height="28" rx="14" fill="{prim}" opacity="0.2"/>
-      <text x="400" y="204" fill="{prim}" font-size="12" font-weight="700" text-anchor="middle">SIMILARITY SCANNER</text>
-    - Circular Radar Matrix:
-      * Outer circle: <circle cx="400" cy="330" r="85" fill="{sub_bg}" stroke="{prim}" stroke-width="2" stroke-dasharray="6 4"/>
-      * Scanner sweep beam: Semi-transparent sector sweep with glowing focal point at (cx: 420, cy: 310).
-      * Vector points: Coordinate dots in space with distance connection lines.
-    - Status Badge: <rect x="305" y="460" width="190" height="32" rx="8" fill="{sub_bg}" stroke="{prim}" stroke-width="1.5"/>
-      <text x="400" y="481" fill="{text_col}" font-size="13" font-weight="700" text-anchor="middle">Cosine Distance Match</text>
-  * Right Column (Top Matched Chunks):
-    - Container: <rect x="540" y="160" width="200" height="460" rx="16" fill="{card_bg}" stroke="{tert}" stroke-width="2"/>
-    - Header Badge: <rect x="565" y="185" width="150" height="28" rx="14" fill="{tert}" opacity="0.2"/>
-      <text x="640" y="204" fill="{tert}" font-size="12" font-weight="700" text-anchor="middle">RELEVANT CHUNKS</text>
-    - Top Match 1: <rect x="560" y="250" width="160" height="70" rx="10" fill="{sub_bg}" stroke="{tert}" stroke-width="1.5"/>
-      <text x="640" y="278" fill="{tert}" font-size="14" font-weight="800" text-anchor="middle">Chunk #1: 98% Match</text>
-      <text x="640" y="300" fill="#8B8D93" font-size="11" text-anchor="middle">Exact Source Match</text>
-    - Top Match 2: <rect x="560" y="340" width="160" height="70" rx="10" fill="{sub_bg}" stroke="{tert}" stroke-width="1.5"/>
-      <text x="640" y="368" fill="{tert}" font-size="14" font-weight="800" text-anchor="middle">Chunk #2: 94% Match</text>
-      <text x="640" y="390" fill="#8B8D93" font-size="11" text-anchor="middle">Contextual Match</text>
-    - Status Badge: <rect x="560" y="460" width="160" height="32" rx="8" fill="{tert}" opacity="0.2"/>
-      <text x="640" y="481" fill="{tert}" font-size="13" font-weight="700" text-anchor="middle">Ranked &amp; Extracted</text>
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="{sec}" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Step 2: Vector search identifies the most accurate chunks from the database</text>
-"""
-            }
-        else: # panel_num == 3
-            return {
-                "archetype_name": "CS_GROUNDED_VERIFIED_DOCUMENT",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: CS_GROUNDED_VERIFIED_DOCUMENT (Verified Output Certificate with Citations)
-  Focus EXCLUSIVELY on the grounded verified output and citation proof!
-  * Top Card (Synthesis Engine - Context Injected):
-    - Container: <rect x="90" y="160" width="620" height="120" rx="14" fill="{card_bg}" stroke="{sec}" stroke-width="2"/>
-    - Left Graphic: Retrieved Context Chunks + LLM Reasoning Core (cx: 170, cy: 220) with glowing spark/node icon.
-    - Right Text:
-      * <text x="250" y="205" fill="{text_col}" font-size="18" font-weight="800">Augmented Prompt Synthesis</text>
-      * <rect x="250" y="220" width="240" height="26" rx="6" fill="{sec}" opacity="0.2"/>
-        <text x="370" y="238" fill="{sec}" font-size="12" font-weight="700" text-anchor="middle">Context Injected into LLM</text>
-  * Connecting Verification Arrow:
-    - Downward arrow from (400, 280) to (400, 325) with checkmark circle at (400, 303).
-  * Main Hero Certificate (The Grounded Output Document):
-    - Container: <rect x="120" y="325" width="560" height="300" rx="16" fill="{card_bg}" stroke="{prim}" stroke-width="2.5"/>
-    - Document Header:
-      * Green Verification Shield: <circle cx="170" cy="370" r="22" fill="#10B981" opacity="0.2"/>
-        <path d="M 160 370 L 167 377 L 180 364" fill="none" stroke="#10B981" stroke-width="3" stroke-linecap="round"/>
-      * Document Title: <text x="210" y="375" fill="{text_col}" font-size="20" font-weight="800">Grounded Factual Answer</text>
-    - Mock Text Lines (Clear Verified Document):
-      * Line 1: <rect x="170" y="415" width="460" height="12" rx="6" fill="{sub_bg}"/>
-      * Line 2: <rect x="170" y="440" width="420" height="12" rx="6" fill="{sub_bg}"/>
-      * Line 3: <rect x="170" y="465" width="340" height="12" rx="6" fill="{sub_bg}"/>
-    - Grounding Citation Badges:
-      * Badge 1: <rect x="170" y="505" width="160" height="32" rx="8" fill="#10B981" opacity="0.2"/>
-        <text x="250" y="526" fill="#10B981" font-size="12" font-weight="700" text-anchor="middle">✓ [1] Verified Citation</text>
-      * Badge 2: <rect x="350" y="505" width="160" height="32" rx="8" fill="{tert}" opacity="0.2"/>
-        <text x="430" y="526" fill="{tert}" font-size="12" font-weight="700" text-anchor="middle">✓ [2] Primary Source</text>
-    - Seal: <rect x="170" y="560" width="460" height="36" rx="8" fill="{sub_bg}" stroke="#10B981" stroke-width="1.5"/>
-      <text x="400" y="583" fill="#10B981" font-size="13" font-weight="800" text-anchor="middle">100% FACTUAL • ZERO HALLUCINATIONS</text>
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="#10B981" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Step 3: The model produces an authentic answer backed by retrieved evidence</text>
-"""
-            }
-
-    # 3. BIOLOGY & LIFE SCIENCES (Photosynthesis, Cells, Genetics)
-    elif domain_name == "BIOLOGY & LIFE SCIENCES":
-        if panel_num == 1:
-            return {
-                "archetype_name": "BIO_INPUT_ABSORPTION",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: BIO_INPUT_ABSORPTION (Natural Energy & Resource Inputs)
-  Focus EXCLUSIVELY on the raw inputs being absorbed!
-  * Top-Left Radiant Sun: Golden sun at (cx: 200, cy: 230) radiating warm sunlight rays downward toward the leaf.
-  * Top-Right Water & Atmosphere: Droplets of water (💧 'Water In') and CO2 molecules drifting into the scene.
-  * Center-Bottom Hero Leaf Surface: Large vibrant leaf cutaway (x: 100 to 700, y: 380 to 620) with veins absorbing nutrients.
-  * Floating Badges:
-    - <rect x="120" y="320" width="160" height="32" rx="16" fill="{prim}" opacity="0.2"/>
-      <text x="200" y="341" fill="{prim}" font-size="13" font-weight="700" text-anchor="middle">Sunlight Energy</text>
-    - <rect x="520" y="320" width="160" height="32" rx="16" fill="{tert}" opacity="0.2"/>
-      <text x="600" y="341" fill="{tert}" font-size="13" font-weight="700" text-anchor="middle">Water &amp; CO2 In</text>
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="{prim}" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Step 1: Leaves absorb sunlight energy, carbon dioxide, and root moisture</text>
-"""
-            }
-        elif panel_num == 2:
-            return {
-                "archetype_name": "BIO_CHLOROPLAST_ENGINE",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: BIO_CHLOROPLAST_ENGINE (Cellular Factory & Conversion)
-  Focus EXCLUSIVELY on the microscopic transformation happening inside the cell!
-  * Central Hero Cutaway: Large circular chloroplast membrane cutaway centered at (cx: 400, cy: 380) with r: 180.
-  * Inside Chloroplast:
-    - Thylakoid coin stacks on left (cx: 320, cy: 380) converting light photons into chemical energy.
-    - Calvin cycle circular reaction wheel on right (cx: 470, cy: 380) assembling sugars.
-  * Status Pills:
-    - <rect x="150" y="180" width="220" height="34" rx="17" fill="{prim}" opacity="0.2"/>
-      <text x="260" y="202" fill="{prim}" font-size="13" font-weight="700" text-anchor="middle">Light Reactions (Thylakoids)</text>
-    - <rect x="430" y="180" width="220" height="34" rx="17" fill="{sec}" opacity="0.2"/>
-      <text x="540" y="202" fill="{sec}" font-size="13" font-weight="700" text-anchor="middle">Calvin Cycle (Sugar Wheel)</text>
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="{prim}" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Step 2: Microscopic cellular machinery transforms light into chemical food</text>
-"""
-            }
-        else: # panel_num == 3
-            return {
-                "archetype_name": "BIO_THRIVING_PAYOFF",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: BIO_THRIVING_PAYOFF (Oxygen Release & Plant Food)
-  Focus EXCLUSIVELY on the final products that sustain life!
-  * Left Output Card (Fresh Oxygen Released):
-    - Container: <rect x="70" y="180" width="310" height="440" rx="16" fill="{card_bg}" stroke="{tert}" stroke-width="2"/>
-    - Floating oxygen bubbles drifting upward into clean blue sky.
-    - Badge: <rect x="105" y="470" width="240" height="36" rx="8" fill="{tert}" opacity="0.2"/>
-      <text x="225" y="493" fill="{tert}" font-size="14" font-weight="700" text-anchor="middle">Fresh Oxygen Released (O2)</text>
-  * Right Output Card (Glucose / Plant Sugar Fuel):
-    - Container: <rect x="420" y="180" width="310" height="440" rx="16" fill="{card_bg}" stroke="{sec}" stroke-width="2"/>
-    - Radiant golden energy crystal / plant sugar star.
-    - Badge: <rect x="455" y="470" width="240" height="36" rx="8" fill="{sec}" opacity="0.2"/>
-      <text x="575" y="493" fill="{sec}" font-size="14" font-weight="700" text-anchor="middle">Plant Food &amp; Energy (Sugar)</text>
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="{prim}" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Step 3: Plants release clean oxygen into the atmosphere and nourish growth</text>
-"""
-            }
-
-    # 4. HISTORY, POLITICS & SOCIETY
-    elif domain_name == "HISTORY, POLITICS & SOCIETY":
-        if panel_num == 1:
-            return {
-                "archetype_name": "2_COLUMN_SPLIT",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: 2_COLUMN_SPLIT (Balanced Side-by-Side Symmetrical Columns)
-  Compare cause and effect side-by-side with equal balance:
-  * Left Card (Cause / Debt / Input):
-    - Container: <rect x="70" y="160" width="310" height="460" rx="16" fill="{card_bg}" stroke="{sec}" stroke-width="2"/>
-    - Card Header Badge: <rect x="100" y="185" width="150" height="30" rx="15" fill="{sec}" opacity="0.2"/>
-      <text x="175" y="205" fill="{sec}" font-size="12" font-weight="700" text-anchor="middle">WAR COSTS</text>
-    - Central Icon: Centered inside Left Card at (cx: 225, cy: 330) with r: 70 (e.g. Empty Royal Treasury Vault with low fallen coins).
-    - Status Badge: <rect x="110" y="450" width="230" height="36" rx="8" fill="{sub_bg}" stroke="{sec}" stroke-width="1.5"/>
-      <text x="225" y="473" fill="{text_col}" font-size="14" font-weight="700" text-anchor="middle">Empty State Treasury</text>
-    - Metric Pill: <text x="225" y="525" fill="#EF4444" font-size="13" font-weight="600" text-anchor="middle">Bankruptcy Imminent</text>
-  * Center Transition / Impact:
-    - Flow Arrow: <path d="M 390 390 L 410 390 M 403 383 L 410 390 L 403 397" stroke="#F2F1ED" stroke-width="4" stroke-linecap="round"/>
-    - Impact Badge: <circle cx="400" cy="340" r="18" fill="{sub_bg}" stroke="{tert}"/>
-      <text x="400" y="345" fill="{tert}" font-size="14" font-weight="800" text-anchor="middle">→</text>
-  * Right Card (Burden / Unfair Taxes / Output):
-    - Container: <rect x="420" y="160" width="310" height="460" rx="16" fill="{card_bg}" stroke="{prim}" stroke-width="2"/>
-    - Card Header Badge: <rect x="450" y="185" width="150" height="30" rx="15" fill="{prim}" opacity="0.2"/>
-      <text x="525" y="205" fill="{prim}" font-size="12" font-weight="700" text-anchor="middle">UNFAIR TAXES</text>
-    - Central Icon: Centered inside Right Card at (cx: 575, cy: 330) with r: 70 (e.g. Tilted Scale of Injustice).
-    - Status Badge: <rect x="460" y="450" width="230" height="36" rx="8" fill="{sub_bg}" stroke="{prim}" stroke-width="1.5"/>
-      <text x="575" y="473" fill="{text_col}" font-size="14" font-weight="700" text-anchor="middle">Crushing Tax System</text>
-    - Metric Pill: <text x="575" y="525" fill="{tert}" font-size="13" font-weight="600" text-anchor="middle">Commoners Carry 100%</text>
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="{sec}" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Heavy war expenses triggered extreme, unequal taxation</text>
-"""
-            }
-        elif panel_num == 2:
-            return {
-                "archetype_name": "STACKED_3_TIERS",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: STACKED_3_TIERS (3 Distinct Cards Stacked Vertically)
-  The concept describes 3 distinct classes, tiers, states, or layers. You MUST draw all 3 distinct cards:
-  * Top Card (Tier 1 - 1st Estate / Clergy / Top Layer):
-    - Container: <rect x="180" y="150" width="440" height="90" rx="12" fill="{card_bg}" stroke="{prim}" stroke-width="2"/>
-    - Left Icon: A church/cross/clergy icon centered at (cx: 230, cy: 195)
-    - Right Text Block:
-      * Card Title: <text x="280" y="185" fill="{text_col}" font-size="18" font-weight="700">1st Estate: Clergy</text>
-      * Pill Badge: <rect x="280" y="200" width="180" height="26" rx="6" fill="#10B981" opacity="0.2"/>
-                    <text x="370" y="217" fill="#10B981" font-size="12" font-weight="700" text-anchor="middle">0% Taxes • Privileged</text>
-  * Middle Card (Tier 2 - 2nd Estate / Nobility / Middle Layer):
-    - Container: <rect x="140" y="265" width="520" height="90" rx="12" fill="{card_bg}" stroke="{sec}" stroke-width="2"/>
-    - Left Icon: A crown/sword/castle icon centered at (cx: 190, cy: 310)
-    - Right Text Block:
-      * Card Title: <text x="240" y="300" fill="{text_col}" font-size="18" font-weight="700">2nd Estate: Nobility</text>
-      * Pill Badge: <rect x="240" y="315" width="180" height="26" rx="6" fill="#10B981" opacity="0.2"/>
-                    <text x="330" y="332" fill="#10B981" font-size="12" font-weight="700" text-anchor="middle">0% Taxes • Feudal Rights</text>
-  * Crushing Burden Arrow (Middle to Bottom):
-    - A bold dashed red downward arrow: <path d="M 400 365 L 400 425" stroke="#EF4444" stroke-width="8" stroke-dasharray="8 6"/> with arrowhead at (400, 435).
-    - Centered Arrow Pill: <rect x="325" y="385" width="150" height="28" rx="6" fill="{sub_bg}" stroke="#EF4444" stroke-width="2"/>
-      <text x="400" y="404" fill="#EF4444" font-size="12" font-weight="700" text-anchor="middle">100% TAX BURDEN</text>
-  * Bottom Card (Tier 3 - 3rd Estate / Commoners - 97% of population bearing the weight):
-    - Container: <rect x="80" y="445" width="640" height="150" rx="14" fill="{card_bg}" stroke="{tert}" stroke-width="2.5"/>
-    - Left Graphics: 4-5 worker/peasant person silhouettes in a row (cx: 140, 200, 260, 320, cy: 500)
-    - Right Text Block:
-      * Card Title: <text x="410" y="495" fill="{text_col}" font-size="22" font-weight="800">3rd Estate: Commoners</text>
-      * Description Pill: <rect x="410" y="515" width="260" height="32" rx="8" fill="#EF4444" opacity="0.2"/>
-        <text x="540" y="536" fill="#EF4444" font-size="13" font-weight="700" text-anchor="middle">97% of People • Pays All Taxes</text>
-  * Bottom Summary Pill:
-    - <rect x="120" y="650" width="560" height="46" rx="23" fill="{card_bg}" stroke="{sec}" stroke-width="1.5"/>
-    - <text x="400" y="678" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Deep Inequality: The majority worked to fund the elite</text>
-"""
-            }
-        else: # panel_num == 3
-            return {
-                "archetype_name": "HERO_FOCUS_CALLOUTS",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: HERO_FOCUS_CALLOUTS (Centered Dramatic Scene with Anchored Callouts)
-  Center the dramatic action along the central axis (x: 400) without disconnected floating stickers:
-  * Top Focal Subject (Monarchy / Collapsing Old Order):
-    - Centered at x: 400, y: 170 to 250.
-    - Large golden royal crown tilted/falling (x: 400, y: 200) with glowing highlights.
-    - Anchored status pill directly under crown: <rect x="310" y="235" width="180" height="28" rx="14" fill="{card_bg}" stroke="#EF4444" stroke-width="1.5"/>
-      <text x="400" y="253" fill="#EF4444" font-size="12" font-weight="700" text-anchor="middle">Monarchy Overthrown</text>
-  * Middle Dramatic Clash / Gate:
-    - Fortress stone battlements and archway centered at x: 400, y: 300 to 420.
-    - Energy spark / shattered chains / open iron gates centered at (cx: 400, cy: 380).
-  * Bottom Dynamic Advancing Crowd:
-    - Advancing crowd silhouettes centered at x: 400, y: 460 to 600.
-    - Dynamic crowd figures: Center leader holding flag high (x: 400, y: 490), flanked by supporters on left and right.
-    - Anchored crowd pill: <rect x="310" y="590" width="180" height="30" rx="15" fill="#3B82F6" opacity="0.2"/>
-      <text x="400" y="610" fill="#3B82F6" font-size="13" font-weight="800" text-anchor="middle">Third Estate United</text>
-  * ABSOLUTELY NO UNATTACHED FLOATING CORNER BADGES!
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="#EF4444" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">July 1789: The People Rise to Claim Liberty and Equality</text>
-"""
-            }
-
-    # 5. GENERAL PROCESS & MECHANISM (Every panel has a unique role)
-    else:
-        if panel_num == 1:
-            return {
-                "archetype_name": "GENERAL_INPUT_SETUP",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: GENERAL_INPUT_SETUP (The Problem & Starting State)
-  Focus strictly on the starting state or input! Do NOT draw future stages!
-  * Top Card (Starting Condition / User Need):
-    - Container: <rect x="90" y="160" width="620" height="200" rx="16" fill="{card_bg}" stroke="{prim}" stroke-width="2"/>
-    - Icon at left (cx: 170, cy: 260) representing the starting condition or input.
-    - Title at (x: 250, y: 230), status pill at (x: 250, y: 270).
-  * Downward Connection Flow:
-    - Direct signal arrow pointing from top card to the bottom environment.
-  * Bottom Card (Initial Context / Resource Pool):
-    - Container: <rect x="90" y="420" width="620" height="210" rx="16" fill="{card_bg}" stroke="{sec}" stroke-width="2"/>
-    - Graphic of initial materials / environment awaiting processing.
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="{sec}" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Step 1: Establishing the baseline condition and input</text>
-"""
-            }
-        elif panel_num == 2:
-            return {
-                "archetype_name": "GENERAL_TRANSFORMATION_ENGINE",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: GENERAL_TRANSFORMATION_ENGINE (The Transformation Core)
-  Focus strictly on the internal mechanism, reaction chamber, or processing engine!
-  * Central Transformation Core:
-    - Large circular or octagonal processing matrix centered at (cx: 400, cy: 380) with r: 170.
-    - Input feed arriving from left, active transformation gears/matrix in center, converted output emerging on right.
-  * Clear status badges indicating the active conversion taking place.
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="{sec}" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Step 2: Core mechanism actively processes and transforms the input</text>
-"""
-            }
-        else: # panel_num == 3
-            return {
-                "archetype_name": "GENERAL_VERIFIED_OUTCOME",
-                "layout_instructions": f"""
-- MANDATORY GEOMETRIC LAYOUT: GENERAL_VERIFIED_OUTCOME (The Final Payoff & Verified Result)
-  Focus strictly on the final result, comparison, or verified achievement!
-  * Symmetrical Split (Before vs After, or Raw Input vs Final Achievement) or Hero Certificate showcase.
-  * Clean verification badges and achievement metrics.
-  * Bottom Summary Pill:
-    - <rect x="100" y="660" width="600" height="46" rx="23" fill="{card_bg}" stroke="{prim}" stroke-width="1.5"/>
-    - <text x="400" y="688" fill="{text_col}" font-size="14" font-weight="600" text-anchor="middle">Step 3: Successful, verified outcome achieved</text>
-"""
-            }
-
 STYLE_CONFIGS = {
     "comic": {
         "name": "Classic Comic",
-        "svg_bg": "#181412",
-        "card_bg": "#251D19",
-        "sub_bg": "#14100E",
-        "primary": "#FFB800",
-        "secondary": "#EF4444",
-        "tertiary": "#10B981",
-        "accent": "#F59E0B",
-        "text": "#FFF8E7",
-        "visual_guidance": "Vibrant comic-book graphic novel aesthetic with punchy dynamic badge borders, clean flat fills, and expressive iconic outlines.",
-        "svg_embellishments": """- BOLD COMIC INK: Give main cards a thick, punchy border (stroke="{prim}" stroke-width="3") with a solid offset ink shadow (<rect fill="#000000" opacity="0.6"/> offset +4px, +4px).
-- COMIC BURST BADGES: Use jagged comic explosion badges or retro comic caption boxes (<rect rx="6" .../>) for titles and step markers.
-- DYNAMIC ACTION: Use bold arrows with triangular arrowhead polygons, comic action lines, and high-energy focal points.
-- TYPOGRAPHY: Clean, modern, highly legible sans-serif lettering (font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"). Use font-weight="600" for titles and badges, and font-weight="500" or "400" for descriptions. NEVER use heavy or compressed fonts like Impact or Arial Black, and NEVER use font-weight="900" or "800"."""
+        "svg_bg": PAPER,
+        "card_bg": "#FFFFFF",
+        "sub_bg": "#FFE9A8",
+        "primary": "#FFD23F",
+        "secondary": "#FF5A5F",
+        "tertiary": "#3FA7F5",
+        "accent": "#2EC4B6",
+        "text": INK,
+        "visual_guidance": "Bright, friendly comic strip panel: flat bold colours, thick ink outlines, cel shading, a cute expressive character and a speech bubble."
     },
     "blueprint": {
         "name": "Technical Blueprint",
@@ -792,15 +325,7 @@ STYLE_CONFIGS = {
         "tertiary": "#93C5FD",
         "accent": "#00F0FF",
         "text": "#E0F2FE",
-        "visual_guidance": "Technical schematic blueprint aesthetic with crisp coordinate grids, isometric block diagrams, cyan vector lines, and precision engineering annotations.",
-        "svg_embellishments": """- TECHNICAL BLUEPRINT GRID: Add an authentic drafting grid in <defs>:
-  <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-    <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#163252" stroke-width="0.75"/>
-    <path d="M 160 0 L 0 0 0 160" fill="none" stroke="#224C7A" stroke-width="1.25"/>
-  </pattern>
-  And put <rect width="800" height="800" fill="url(#grid)"/> directly over the background!
-- DRAFTING SCHEMATICS: Draw precision engineering vector lines (stroke="{prim}" stroke-width="1.5" stroke-dasharray="6 3"), measurement dimension lines with technical arrows (<--->), and crosshairs (+) at key coordinate points.
-- ENGINEERING ANNOTATIONS: Technical labels formatted as coordinates, e.g. "[ SEC-01 // FIG. 1.0 ]" in crisp technical monospace (font-family="'SF Mono', 'Courier New', monospace")."""
+        "visual_guidance": "Technical schematic blueprint aesthetic with crisp coordinate grids, isometric block diagrams, cyan vector lines, and precision engineering annotations."
     },
     "watercolor": {
         "name": "Editorial Watercolor",
@@ -812,16 +337,7 @@ STYLE_CONFIGS = {
         "tertiary": "#2A9D8F",
         "accent": "#E9C46A",
         "text": "#FAF7F2",
-        "visual_guidance": "Artistic modern editorial watercolor aesthetic with soft warm gradients, organic rounded badge frames, and elegant minimalist diagrams.",
-        "svg_embellishments": """- WATERCOLOR PIGMENT WASHES: Add soft radial gradients in <defs> to simulate artistic watercolor pigment bleeds:
-  <radialGradient id="washGrad" cx="50%" cy="45%" r="60%">
-    <stop offset="0%" stop-color="{prim}" stop-opacity="0.35"/>
-    <stop offset="50%" stop-color="{sec}" stop-opacity="0.12"/>
-    <stop offset="100%" stop-color="{bg_color}" stop-opacity="0"/>
-  </radialGradient>
-  Use smooth circular washes under key elements.
-- ORGANIC MINIMALISM: Use generous rounded capsules (rx="28"), delicate thin strokes (stroke-width="1.2"), and hand-drawn organic curve paths (d="M ... C ...").
-- EDITORIAL PALETTE: Earthy warm terracotta, muted sage teal, and warm ochre tones. Clean elegant typography (font-family="Georgia, 'Times New Roman', serif")."""
+        "visual_guidance": "Artistic modern editorial watercolor aesthetic with soft warm gradients, organic rounded badge frames, and elegant minimalist diagrams."
     },
     "cyberpunk": {
         "name": "Retro Cyberpunk",
@@ -833,25 +349,14 @@ STYLE_CONFIGS = {
         "tertiary": "#FFE600",
         "accent": "#BD00FF",
         "text": "#00FFCC",
-        "visual_guidance": "Cyberpunk terminal HUD aesthetic with dark space background, vivid neon wireframe boxes, glowing status pills, and high-tech circuitry cues.",
-        "svg_embellishments": """- NEON GLOW FILTER: Add an authentic SVG glow filter in <defs>:
-  <filter id="neonGlow" x="-20%" y="-20%" width="140%" height="140%">
-    <feGaussianBlur stdDeviation="3.5" result="coloredBlur"/>
-    <feMerge>
-      <feMergeNode in="coloredBlur"/>
-      <feMergeNode in="SourceGraphic"/>
-    </feMerge>
-  </filter>
-  Apply filter="url(#neonGlow)" to prominent glowing cyan ({prim}) and hot magenta ({sec}) stroke paths!
-- HUD SCANLINES & BRACKETS: Draw futuristic HUD corner brackets [ ┌ ┐ └ ┘ ] around primary containers.
-- HIGH-TECH TELEMETRY: Glowing status pills with blinking indicators, sci-fi telemetry badges "[ SYS_DIAG // v2.4 ]", and luminous circuit traces in monospace."""
+        "visual_guidance": "Cyberpunk terminal HUD aesthetic with dark space background, vivid neon wireframe boxes, glowing status pills, and high-tech circuitry cues."
     }
 }
 
 def build_fallback_svg(topic: str, panel_num: int, caption: str, style: str = "comic") -> str:
     """
-    Constructs an editorial, guaranteed-valid SVG graphic directly in Python.
-    Guarantees 0% broken images with a stunning, style-authentic visual presentation.
+    A guaranteed-valid SVG drawn in Python, used when no model can draw the panel.
+    The STEP/title box is added afterwards by finish_panel_svg, as on every panel.
     """
     style_cfg = STYLE_CONFIGS.get(style, STYLE_CONFIGS["comic"])
     bg_color = style_cfg["svg_bg"]
@@ -866,7 +371,6 @@ def build_fallback_svg(topic: str, panel_num: int, caption: str, style: str = "c
     def xml_escape(text: str) -> str:
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    clean_topic = xml_escape(topic)
     # Wrap before escaping so textwrap can't split an entity such as "&amp;" across lines.
     wrapped_lines = [xml_escape(line) for line in textwrap.wrap(caption, width=46)[:4]]
     caption_tspan = "".join(f'<tspan x="80" dy="24">{line}</tspan>' for line in wrapped_lines)
@@ -883,9 +387,6 @@ def build_fallback_svg(topic: str, panel_num: int, caption: str, style: str = "c
   <rect width="800" height="800" fill="url(#bpGrid)"/>
   <rect x="24" y="24" width="752" height="752" rx="4" fill="none" stroke="{prim}" stroke-width="1.5" stroke-dasharray="16 8"/>
 
-  <rect x="50" y="50" width="260" height="32" rx="4" fill="{card_bg}" stroke="{prim}" stroke-width="1.5"/>
-  <text x="180" y="71" fill="{prim}" font-family="'SF Mono', 'Courier New', monospace" font-size="12" font-weight="700" text-anchor="middle" letter-spacing="1.5">[ SCHEMATIC: STEP {panel_num} // ISO-26 ]</text>
-  <text x="50" y="125" fill="{text_col}" font-family="'SF Mono', 'Courier New', monospace" font-size="24" font-weight="700">{clean_topic}</text>
 
   <rect x="120" y="180" width="560" height="400" rx="8" fill="{card_bg}" stroke="{prim}" stroke-width="2"/>
   <path d="M 120 180 L 160 140 L 720 140 L 680 180" fill="#0C1F38" stroke="{sec}" stroke-width="1.5"/>
@@ -924,10 +425,6 @@ def build_fallback_svg(topic: str, panel_num: int, caption: str, style: str = "c
 
   <path d="M 40 70 L 40 40 L 70 40 M 760 70 L 760 40 L 730 40 M 40 730 L 40 760 L 70 760 M 760 730 L 760 760 L 730 760" fill="none" stroke="{sec}" stroke-width="3" filter="url(#cyberGlow)"/>
 
-  <rect x="50" y="50" width="240" height="30" rx="4" fill="{card_bg}" stroke="{prim}" stroke-width="1.5"/>
-  <circle cx="68" cy="65" r="5" fill="{sec}" filter="url(#cyberGlow)"/>
-  <text x="165" y="70" fill="{prim}" font-family="'Courier New', monospace" font-size="12" font-weight="600" text-anchor="middle" letter-spacing="2">SYS_TELEMETRY // P-0{panel_num}</text>
-  <text x="50" y="125" fill="{text_col}" font-family="system-ui, -apple-system, sans-serif" font-size="24" font-weight="600" letter-spacing="0.5">{clean_topic}</text>
 
   <rect x="100" y="180" width="600" height="410" rx="14" fill="{card_bg}" stroke="{sec}" stroke-width="2" filter="url(#cyberGlow)"/>
   <circle cx="400" cy="385" r="130" fill="none" stroke="{prim}" stroke-width="2" stroke-dasharray="12 6" filter="url(#cyberGlow)"/>
@@ -960,9 +457,6 @@ def build_fallback_svg(topic: str, panel_num: int, caption: str, style: str = "c
   <circle cx="400" cy="380" r="300" fill="url(#waterWash)"/>
   <rect x="24" y="24" width="752" height="752" rx="24" fill="none" stroke="{prim}" stroke-width="1.5" opacity="0.4"/>
 
-  <rect x="50" y="50" width="180" height="34" rx="17" fill="{card_bg}" stroke="{prim}" stroke-width="1.2"/>
-  <text x="140" y="72" fill="{prim}" font-family="Georgia, serif" font-size="13" font-style="italic" font-weight="700" text-anchor="middle">Panel {panel_num} • Editorial</text>
-  <text x="50" y="125" fill="{text_col}" font-family="Georgia, serif" font-size="26" font-weight="700">{clean_topic}</text>
 
   <rect x="110" y="170" width="580" height="420" rx="32" fill="{card_bg}" stroke="{sec}" stroke-width="1.5" opacity="0.95"/>
   <circle cx="400" cy="380" r="140" fill="none" stroke="{prim}" stroke-width="2.5" opacity="0.7"/>
@@ -984,31 +478,37 @@ def build_fallback_svg(topic: str, panel_num: int, caption: str, style: str = "c
 </svg>"""
 
     else:
+        # Comic: a friendly lightbulb guide with the step text in a speech bubble.
+        # (The title box is added by finish_panel_svg, like on every other panel.)
+        bubble_lines = [xml_escape(line) for line in textwrap.wrap(caption, width=34)[:5]]
+        bubble_tspans = "".join(
+            f'<tspan x="400" dy="{0 if i == 0 else 34}">{line}</tspan>' for i, line in enumerate(bubble_lines)
+        )
+        bubble_h = 70 + 34 * len(bubble_lines)
         return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="100%" height="100%">
-  <rect width="800" height="800" fill="{bg_color}"/>
-  
-  <rect x="32" y="32" width="744" height="744" rx="16" fill="#000000" opacity="0.6"/>
-  <rect x="24" y="24" width="744" height="744" rx="16" fill="{card_bg}" stroke="{prim}" stroke-width="3"/>
-
-  <rect x="50" y="48" width="170" height="36" rx="6" fill="{prim}" stroke="#000000" stroke-width="2"/>
-  <text x="135" y="72" fill="#000000" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="600" text-anchor="middle" letter-spacing="1">STEP {panel_num}</text>
-  <text x="50" y="125" fill="{text_col}" font-family="system-ui, -apple-system, sans-serif" font-size="24" font-weight="600">{clean_topic}</text>
-
-  <rect x="106" y="176" width="596" height="426" rx="12" fill="#000000" opacity="0.6"/>
-  <rect x="100" y="170" width="596" height="426" rx="12" fill="{sub_bg}" stroke="{sec}" stroke-width="3"/>
-
-  <circle cx="400" cy="380" r="140" fill="none" stroke="{prim}" stroke-width="4"/>
-  <circle cx="400" cy="380" r="100" fill="none" stroke="{sec}" stroke-width="3" stroke-dasharray="10 8"/>
-  <polygon points="400,280 425,350 500,350 440,395 465,470 400,425 335,470 360,395 300,350 375,350" fill="{prim}" stroke="#000000" stroke-width="2"/>
-  <circle cx="400" cy="380" r="22" fill="{sec}" stroke="#FFFFFF" stroke-width="2"/>
-
-  <rect x="56" y="626" width="696" height="116" rx="8" fill="#000000" opacity="0.6"/>
-  <rect x="50" y="620" width="696" height="116" rx="8" fill="{card_bg}" stroke="{prim}" stroke-width="2.5"/>
-  <rect x="70" y="632" width="120" height="24" rx="4" fill="{sec}"/>
-  <text x="130" y="648" fill="#FFFFFF" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" text-anchor="middle">PANEL {panel_num}</text>
-  <text x="80" y="682" fill="{text_col}" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="700">
-    {caption_tspan}
-  </text>
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="2.2" fill="{INK}" opacity="0.12"/></pattern>
+  </defs>
+  <rect width="800" height="800" fill="#7FD1FF"/>
+  <rect y="560" width="800" height="240" fill="#7BD389"/>
+  <rect width="800" height="560" fill="url(#dots)"/>
+  <g class="a-drift"><path d="M560 470 q20-40 60-20 q30-35 70 0 q35 5 20 35 h-150 q-25-5 0-15z" fill="#FFFFFF" stroke="{INK}" stroke-width="5" stroke-linejoin="round"/></g>
+  <g class="a-pop a-d1">
+    <rect x="110" y="160" width="580" height="{bubble_h}" rx="40" fill="#FFFFFF" stroke="{INK}" stroke-width="5"/>
+    <path d="M360 {158 + bubble_h} L395 {215 + bubble_h} L420 {158 + bubble_h}" fill="#FFFFFF" stroke="{INK}" stroke-width="5" stroke-linejoin="round"/>
+    <rect x="363" y="{150 + bubble_h}" width="54" height="12" fill="#FFFFFF"/>
+    <text x="400" y="{214}" fill="{INK}" font-family="'Comic Sans MS','Comic Neue','Chalkboard SE',sans-serif" font-size="26" font-weight="700" text-anchor="middle">{bubble_tspans}</text>
+  </g>
+  <g class="a-bob">
+    <circle cx="400" cy="560" r="78" fill="{prim}" stroke="{INK}" stroke-width="6"/>
+    <path d="M362 628 h76 v40 q-38 18 -76 0z" fill="#B8C0CC" stroke="{INK}" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M352 535 q10-28 38-36" fill="none" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round"/>
+    <g class="a-blink"><circle cx="375" cy="555" r="12" fill="{INK}"/><circle cx="425" cy="555" r="12" fill="{INK}"/></g>
+    <path d="M378 590 q22 20 44 0" fill="none" stroke="{INK}" stroke-width="6" stroke-linecap="round"/>
+  </g>
+  <g class="a-twinkle"><path d="M520 470 l8 20 20 8 -20 8 -8 20 -8-20 -20-8 20-8z" fill="#FFFFFF" stroke="{INK}" stroke-width="4" stroke-linejoin="round"/></g>
+  <g class="a-twinkle a-d2"><path d="M270 500 l6 15 15 6 -15 6 -6 15 -6-15 -15-6 15-6z" fill="#FFFFFF" stroke="{INK}" stroke-width="4" stroke-linejoin="round"/></g>
+  <rect x="10" y="10" width="780" height="780" rx="18" fill="none" stroke="{INK}" stroke-width="8"/>
 </svg>"""
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -1089,40 +589,41 @@ def sanitize_and_validate_svg(raw: str, topic: str, panel_num: int, caption: str
     # 3. Clean any corrupted Unicode replacement symbols
     svg_content = svg_content.replace('\ufffd', '')
 
-
-
     # 4. Remove ghost shadow text with low opacity
     svg_content = re.sub(r"""<text\b[^>]*\bopacity=['"](?:0\.[0-3]\d*|\.[0-3]\d*)['"][^>]*>[\s\S]*?<\/text>""", "", svg_content)
 
-    # 5. Normalize SVG Typography: Replace heavy/compressed display fonts (Impact, Arial Black) with clean modern sans-serif
-    svg_content = re.sub(
-        r"""font-family\s*=\s*['"][^'"]*?(?:Impact|Arial\s+Black)[^'"]*?['"]""",
-        'font-family="system-ui, -apple-system, \'Segoe UI\', Roboto, sans-serif"',
-        svg_content,
-        flags=re.IGNORECASE
-    )
+    # 5-7. The dark infographic styles look best with balanced type, so heavy display
+    # fonts and weights are toned down there. Comic lettering is meant to be bold.
+    if style != "comic":
+        # 5. Normalize SVG Typography: Replace heavy/compressed display fonts (Impact, Arial Black) with clean modern sans-serif
+        svg_content = re.sub(
+            r"""font-family\s*=\s*['"][^'"]*?(?:Impact|Arial\s+Black)[^'"]*?['"]""",
+            'font-family="system-ui, -apple-system, \'Segoe UI\', Roboto, sans-serif"',
+            svg_content,
+            flags=re.IGNORECASE
+        )
 
-    # 6. Clamp heavy font weights (900, 800, bold, bolder, black, heavy) to balanced 600
-    svg_content = re.sub(
-        r"""font-weight\s*=\s*['"](?:900|800|bold|bolder|black|heavy)['"]""",
-        'font-weight="600"',
-        svg_content,
-        flags=re.IGNORECASE
-    )
+        # 6. Clamp heavy font weights (900, 800, bold, bolder, black, heavy) to balanced 600
+        svg_content = re.sub(
+            r"""font-weight\s*=\s*['"](?:900|800|bold|bolder|black|heavy)['"]""",
+            'font-weight="600"',
+            svg_content,
+            flags=re.IGNORECASE
+        )
 
-    # 7. Clamp inline styles if any
-    svg_content = re.sub(
-        r"""font-weight\s*:\s*(?:900|800|bold|bolder|black|heavy)""",
-        'font-weight: 600',
-        svg_content,
-        flags=re.IGNORECASE
-    )
-    svg_content = re.sub(
-        r"""font-family\s*:\s*[^;"]*?(?:Impact|Arial\s+Black)[^;"]*?""",
-        'font-family: system-ui, -apple-system, sans-serif;',
-        svg_content,
-        flags=re.IGNORECASE
-    )
+        # 7. Clamp inline styles if any
+        svg_content = re.sub(
+            r"""font-weight\s*:\s*(?:900|800|bold|bolder|black|heavy)""",
+            'font-weight: 600',
+            svg_content,
+            flags=re.IGNORECASE
+        )
+        svg_content = re.sub(
+            r"""font-family\s*:\s*[^;"]*?(?:Impact|Arial\s+Black)[^;"]*?""",
+            'font-family: system-ui, -apple-system, sans-serif;',
+            svg_content,
+            flags=re.IGNORECASE
+        )
 
     # 8. XML validation + removal of active content (scripts, handlers, external refs)
     try:
@@ -1140,105 +641,40 @@ def sanitize_and_validate_svg(raw: str, topic: str, panel_num: int, caption: str
         print(f"[SVG Sanitizer] Building guaranteed emergency valid SVG for Panel {panel_num}...", flush=True)
         return build_fallback_svg(topic, panel_num, caption, style=style)
 
-def generate_topic_svg(topic: str, panel_num: int, caption: str, output_path: str, style: str = "comic") -> bool:
-    """
-    Generates a visual-first, beginner-friendly, practical SVG illustration with
-    strict geometric layout archetypes to guarantee zero text overlap and perfect alignment.
-    """
+def finish_svg_safely(svg_content: str, panel: dict, style: str) -> str:
+    """Fits text, adds the title box and the animation; returns the input unchanged if that fails."""
     try:
-        print(f"[SVG] Synthesizing Panel {panel_num} illustration for '{topic}' in style '{style}'...", flush=True)
-        domain_info = detect_topic_domain(topic, caption)
-        domain_name = domain_info["domain"]
-        guidance = domain_info.get("visual_guidance", "")
-
-        style_cfg = STYLE_CONFIGS.get(style, STYLE_CONFIGS["comic"])
-        bg_color = style_cfg["svg_bg"]
-        card_bg = style_cfg.get("card_bg", "#161B26")
-        sub_bg = style_cfg.get("sub_bg", "#0F1117")
-        prim = style_cfg["primary"]
-        sec = style_cfg["secondary"]
-        tert = style_cfg["tertiary"]
-        accent = style_cfg["accent"]
-        text_col = style_cfg["text"]
-        style_name = style_cfg["name"]
-        style_guidance = style_cfg["visual_guidance"]
-        style_embellishments = style_cfg.get("svg_embellishments", "")
-
-        archetype_info = detect_layout_archetype(topic, caption, panel_num, prim, sec, tert, card_bg=card_bg, sub_bg=sub_bg, text_col=text_col)
-        archetype_name = archetype_info["archetype_name"]
-        layout_guidance = archetype_info["layout_instructions"]
-
-        prompt = f"""You are a world-class visual explainer and infographic designer (like Kurzgesagt or Vox).
-Your goal is to explain this concept visually with PERFECT geometric alignment, zero text collisions, and complete concept accuracy in the requested aesthetic.
-
-TOPIC: {topic}
-PANEL {panel_num} OF 3: {caption}
-DOMAIN: {domain_name}
-LAYOUT ARCHETYPE: {archetype_name}
-AESTHETIC STYLE: {style_name}
-STYLE DESIGN GUIDANCE: {style_guidance}
-
-STYLE VISUAL PALETTE & THEME:
-- Canvas Background: {bg_color}
-- Container Card Fill: {card_bg}
-- Secondary / Inset Box Fill: {sub_bg}
-- Primary Accent & Borders: {prim}
-- Secondary Accent: {sec}
-- Tertiary Accent: {tert}
-- Main Text Color: {text_col}
-- Highlight Accent: {accent}
-
-MANDATORY STYLE VISUAL EMBELLISHMENTS:
-{style_embellishments}
-
-MANDATORY DESIGN & ALIGNMENT RULES:
-1. TOPIC-ACCURATE CONCEPT MAPPING:
-   - Your illustration MUST faithfully represent the specific details of:
-     "{caption}"
-   - If the caption mentions "three estates", "3 states", or 3 entities, you MUST draw all 3 distinct cards/tiers. Do NOT merge them!
-   - Draw recognizable real-world icons fitting the "{domain_name}" domain, rendered according to the {style_name} aesthetic.
-2. ZERO TEXT OVERLAPS (SPATIAL SEPARATION):
-   - Icon coordinates and Text coordinates must NEVER be the same.
-   - Text must be placed in a dedicated slot (inside a label pill or with >= 25px clear vertical offset).
-   - NEVER place text inside an icon silhouette or path.
-   - NO GHOST TEXT: Output exactly ONE clean <text> tag per label. NEVER duplicate a label with opacity="0.15".
-3. NO FLOATING ORPHANS:
-   - Every icon or sub-element must be visually enclosed in its parent container card or centered in the scene.
-   - No floating badges in random corners.
-4. VISUAL FIRST, MINIMAL WORDS:
-   - Maximum 3 to 5 simple, friendly words per badge. No dense sentences or math formulas.
-5. MODERN, BALANCED TYPOGRAPHY (ZERO CHUNKY FONTS):
-   - Font Family: Use clean modern system sans-serif: font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" (or monospace font-family="'SF Mono', 'Courier New', monospace" for code/technical blueprints).
-   - Font Weights: Use font-weight="600" for titles and badges. Use font-weight="400" or "500" for secondary labels and descriptions.
-   - STRICTLY FORBIDDEN: NEVER use "Impact", "Arial Black", and NEVER use font-weight="900" or font-weight="800". All typography must look modern, balanced, refined, and readable.
-6. CANVAS SPECIFICATIONS:
-   - Root: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="100%" height="100%">
-   - Background: <rect width="800" height="800" fill="{bg_color}"/>
-   - Palette: Primary Accent: {prim}, Secondary Accent: {sec}, Tertiary Accent: {tert}, Text: {text_col}, Highlight: {accent}.
-   - Header: Simple badge ("STEP {panel_num}") and clean short title (2-4 words max).
-
-{layout_guidance}
-
-{guidance}
-
-STRICT XML FORMAT:
-- Return ONLY raw valid XML <svg>...</svg>. No markdown backticks, no code fences.
-- Every ampersand must be written as &amp;.
-"""
-        response = invoke_llm_with_retry(prompt)
-        raw = "".join([b["text"] for b in response.content if isinstance(b, dict) and b.get("type") == "text"]) if isinstance(response.content, list) else str(response.content)
-        svg_content = sanitize_and_validate_svg(raw, topic, panel_num, caption, style=style)
-
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(svg_content)
-        print(f"[SVG] Panel {panel_num} saved successfully ({len(svg_content)} bytes). Valid XML verified.", flush=True)
-        return True
+        return finish_panel_svg(svg_content, panel.get("panel_number", 1), panel.get("title", ""),
+                                style, STYLE_CONFIGS.get(style, STYLE_CONFIGS["comic"]))
     except Exception as e:
-        print(f"[SVG] Failed to generate SVG for panel {panel_num}: {e}. Writing emergency fallback...", flush=True)
-        fallback_svg = build_fallback_svg(topic, panel_num, caption, style=style)
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(fallback_svg)
-        return True
+        print(f"[SVG] Could not finish panel {panel.get('panel_number', 1)}: {e}", flush=True)
+        return svg_content
+
+
+def generate_topic_svg(topic: str, panel: dict, output_path: str, style: str = "comic", hero: str = "") -> bool:
+    """
+    Draws one panel as an animated comic-style SVG and writes it to output_path.
+    `panel` carries the script for this step: caption, title, scene and speech.
+    Falls back to a guaranteed-valid drawing if every model fails.
+    """
+    panel_num = panel.get("panel_number", 1)
+    caption = panel.get("caption", "")
+    try:
+        print(f"[SVG] Drawing panel {panel_num} for '{topic}' in style '{style}'...", flush=True)
+        style_cfg = STYLE_CONFIGS.get(style, STYLE_CONFIGS["comic"])
+        hero = hero or "a friendly, curious cartoon guide character with big round eyes"
+        prompt = build_panel_prompt(topic, panel, hero, style, style_cfg)
+        raw = llm_text(invoke_illustration_model(prompt))
+        svg_content = sanitize_and_validate_svg(raw, topic, panel_num, caption, style=style)
+    except Exception as e:
+        print(f"[SVG] Failed to draw panel {panel_num}: {e}. Using the fallback drawing.", flush=True)
+        svg_content = build_fallback_svg(topic, panel_num, caption, style=style)
+
+    svg_content = finish_svg_safely(svg_content, panel, style)
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(svg_content)
+    print(f"[SVG] Panel {panel_num} saved ({len(svg_content)} bytes).", flush=True)
+    return True
 
 GROUNDING_THRESHOLD = 1.0  # max FAISS L2 distance for a chunk to count as relevant
 FAISS_INDEX_DIR = "data/faiss_index"
@@ -2045,37 +1481,36 @@ def generate_comic(request: TopicRequest, http_req: Request = None):
     if style not in STYLE_CONFIGS:
         style = "comic"
 
-    style_cfg = STYLE_CONFIGS[style]
-
     # Find source material: uploaded document, then Wikipedia, then an LLM summary
     grounding_data = fetch_universal_grounding(topic)
     grounded_context = grounding_data["context"]
 
-    prompt = f"""You are an expert educational infographic and visual storyteller.
-Your mission is to generate a 3-panel visual explainer script for the topic: \"{topic}\".
+    prompt = f"""You write friendly 3-panel comic explainers that anyone can understand.
+Write the script for a short comic that explains: \"{topic}\".
 
-AESTHETIC STYLE: {style_cfg['name']}
-
-CONTEXT:
+CONTEXT (your only source of facts):
 {grounded_context}
 
-TOPIC TO EXPLAIN:
-{topic}
+RULES
+1. Facts: use ONLY facts supported by the context above. Do not invent numbers, names or dates.
+2. Story in 3 steps:
+   - Panel 1: what it is, or the starting point / question.
+   - Panel 2: how it works (the key mechanism or action).
+   - Panel 3: the result, or why it matters.
+3. Plain words: write for a curious 12-year-old. Short sentences, everyday words, a friendly tone. If a technical word is really needed, explain it in the same sentence (e.g. "chromatophores, tiny colour bags in its skin"). No jargon, no harsh, scary or dramatic words.
+4. A comic needs pictures: for each panel describe one concrete, easy-to-draw scene that shows the idea happening (things, actions, a simple comparison), and a short line the character says.
+5. One main character for all 3 panels: the subject itself drawn as a cute cartoon (for animals, objects, planets...), or a friendly guide character when the subject can't have a face. Describe its look in one line (shape, colours, one accessory) so an artist can draw it the same way every time.
 
-PANEL SCRIPT REQUIREMENTS:
-1. Strict Grounding: Use ONLY facts directly supported by the context above.
-2. Narrative Progression:
-   - Panel 1: The Core Concept & Input (What is the starting point or problem?)
-   - Panel 2: The Core Mechanism & Action (How does it work step-by-step?)
-   - Panel 3: The Result & Grounded Output (What is the final accurate outcome?)
-3. Caption: Clear, engaging, natural human explanation with intuitive metaphors and clear mechanics (1-2 sentences).
-
-Return ONLY valid JSON with no markdown formatting and no code fences. Exactly this JSON schema:
+Return ONLY valid JSON, no markdown and no code fences, exactly in this shape:
 {{
+  "hero": "one-line look of the main character",
   "panels": [
     {{
       "panel_number": 1,
-      "caption": "1-2 sentences clearly explaining the concept for this panel."
+      "title": "2-4 word title",
+      "caption": "1-2 short, plain sentences explaining this step.",
+      "scene": "one sentence: what the picture shows",
+      "speech": "what the character says, max 8 simple words"
     }}
   ]
 }}
@@ -2097,6 +1532,10 @@ Return ONLY valid JSON with no markdown formatting and no code fences. Exactly t
         for i, panel in enumerate(panels, start=1):
             panel["panel_number"] = i
             panel.pop("image_prompt", None)
+            for field in ("title", "scene", "speech"):
+                value = panel.get(field)
+                panel[field] = str(value).strip()[:300] if isinstance(value, (str, int, float)) else ""
+        hero = str(script.get("hero") or "").strip()[:300]
         script = {"panels": panels}
     except (ValueError, json.JSONDecodeError) as e:
         print(f"[Generate] Could not parse the script from the LLM: {e}", flush=True)
@@ -2116,18 +1555,24 @@ Return ONLY valid JSON with no markdown formatting and no code fences. Exactly t
         png_path = f"data/images/{png_filename}"
 
         try:
-            print(f"[Generate] Synthesizing vector infographic for panel {panel_num} (session: {gen_id}, style: {style})...", flush=True)
-            generate_topic_svg(topic, panel_num, caption, svg_path, style=style)
+            print(f"[Generate] Drawing panel {panel_num} (session: {gen_id}, style: {style})...", flush=True)
+            generate_topic_svg(topic, panel, svg_path, style=style, hero=hero)
         except Exception as e:
             print(f"[Generate] Emergency fallback in process_panel for panel {panel_num}: {e}", flush=True)
             with open(svg_path, "w", encoding="utf-8") as f:
-                f.write(build_fallback_svg(topic, panel_num, caption, style=style))
-        # The browser shows the SVG; the PNG is only needed for LinkedIn and is
-        # re-created on demand there, so a failure here is logged but not fatal.
-        convert_svg_to_png(svg_path, png_path)
+                f.write(finish_svg_safely(build_fallback_svg(topic, panel_num, caption, style=style), panel, style))
+        # The browser shows the animated SVG. The PNG is the still version: used when
+        # animation is switched off, for canvas exports and for LinkedIn (where it is
+        # re-created on demand), so a failure here is logged but not fatal.
+        png_ok = convert_svg_to_png(svg_path, png_path)
 
         base_url = str(http_req.base_url).rstrip('/') if http_req else "http://localhost:8000"
         panel["image_url"] = f"{base_url}/images/{svg_filename}?t={cache_buster}"
+        if png_ok:
+            panel["static_image_url"] = f"{base_url}/images/{png_filename}?t={cache_buster}"
+        # The drawing plan is only for the illustrator
+        panel.pop("scene", None)
+        panel.pop("speech", None)
         return panel
 
     print(f"[Generate] Generating visuals for {len(script['panels'])} panels in parallel...", flush=True)

@@ -20,7 +20,7 @@ jobs:
       - name: Install dependencies (CPU-only PyTorch)
         run: pip install -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
       - name: Static checks
-        run: python -m pyflakes main.py ingest.py
+        run: python -m pyflakes main.py ingest.py panel_art.py
       - name: Tests
         run: python -m pytest -q tests
 

@@ -456,7 +456,7 @@ export default function ShareStudioModal({
 
         try {
 
-          const img = await loadImage(panel.image_url);
+          const img = await loadImage(panel.static_image_url || panel.image_url);
 
           ctx.drawImage(img, 100, 210, 880, 880);
 
@@ -796,7 +796,7 @@ export default function ShareStudioModal({
 
           try {
 
-            const img = await loadImage(panel.image_url);
+            const img = await loadImage(panel.static_image_url || panel.image_url);
 
             ctx.drawImage(img, 80, currentY, 920, 920);
 
