@@ -14,6 +14,10 @@
 
 [Features](#-key-features) • [Architecture](#-system-architecture) • [Quickstart](#-quickstart) • [API Reference](#-api-endpoints) • [Performance](#-performance--optimizations)
 
+<a href="promo/"><img src="promo/preview.gif" alt="ExplainIT in action: type a topic, watch the live progress checklist, get a 3-panel comic" width="720"></a>
+
+<sub>A highlight from the 32-second promo video, made in code with Remotion. See <a href="promo/"><code>promo/</code></a> to render the full video with narration and music.</sub>
+
 </div>
 
 ---
