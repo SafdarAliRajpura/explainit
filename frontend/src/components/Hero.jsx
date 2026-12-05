@@ -8,8 +8,16 @@ import { T } from '../config/motion';
 import ComicReader from './ComicReader';
 import GenerationProgress from './GenerationProgress';
 import TourVideoModal from './TourVideoModal';
+import HeroVisual from './home/HeroVisual';
+import { ExampleGallery, HowItWorks, FeatureGrid, ClosingCta, SiteFooter } from './home/HomeSections';
+import { SAMPLE_COMICS, withAbsoluteUrls } from '../config/samples';
 import { INITIAL_PROGRESS, applyProgressEvent } from '../config/generationProgress';
+import { preloadLoadingScene } from './loading3d/capability';
+
+// How long the loading scene plays its "ready" move before the reader opens
+const HANDOFF_MS = 900;
 import { API_ENDPOINTS, readErrorDetail } from '../config/api';
+import StatusScreen from './ui/StatusScreen';
 
 const GENERATE_TIMEOUT_MS = 150000; // script + three illustrated panels; drawing can take up to ~80s
 
@@ -80,10 +88,15 @@ export default function Hero() {
   const reduceMotion = useReducedMotion();
   const [inputFocused, setInputFocused] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [promptTab, setPromptTab] = useState('topic'); // 'topic' | 'notes'
+  const [dragActive, setDragActive] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const topicInputRef = useRef(null);
 
   const [topic, setTopic] = useState('');
 
   const [status, setStatus] = useState('idle'); // 'idle', 'loading', 'success', 'refused', 'error'
+  const [finishing, setFinishing] = useState(false); // comic ready, loading scene playing its last move
 
   const [panels, setPanels] = useState([]);
   const [sourceCitation, setSourceCitation] = useState(null);
@@ -120,6 +133,8 @@ export default function Hero() {
       controller.abort();
     }, GENERATE_TIMEOUT_MS);
 
+    preloadLoadingScene();
+    setFinishing(false);
     setStatus('loading');
     setProgress(INITIAL_PROGRESS);
     setErrorMessage('');
@@ -197,6 +212,18 @@ export default function Hero() {
         setPanels(data.panels);
         setSourceCitation(citation);
         setGrounded(isGrounded);
+        // Start fetching the panel images now, so the reader opens with them ready
+        data.panels.forEach((p) => {
+          [p.image_url, p.static_image_url].forEach((src) => {
+            if (src) new Image().src = src;
+          });
+        });
+        // Let the loading scene show every panel finished, then open the reader
+        setProgress((prev) => ({ ...prev, stage: 'drawing', panelsDone: prev.panelsTotal }));
+        setFinishing(true);
+        await new Promise((resolve) => setTimeout(resolve, HANDOFF_MS));
+        if (generateControllerRef.current !== controller) return;
+        setFinishing(false);
         setStatus('success');
       } else {
         setErrorMessage(data.message || data.detail || t('couldNotGround'));
@@ -216,6 +243,14 @@ export default function Hero() {
     }
   };
 
+  // The sticky header gets a background once the page scrolls
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   // Abort any in-flight generation on unmount
   useEffect(() => () => generateControllerRef.current?.abort(), []);
 
@@ -226,75 +261,52 @@ export default function Hero() {
 
 
 
-  const handleFileUpload = async (e) => {
-
-    const file = e.target.files?.[0];
-
+  const uploadFile = async (file) => {
     if (!file) return;
-
-
-
     setUploadStatus('uploading');
-
     setUploadMessage('');
-
-
-
     const formData = new FormData();
-
     formData.append('file', file);
-
-
-
     try {
-
       const response = await fetch(API_ENDPOINTS.UPLOAD_SOURCE, {
-
         method: 'POST',
-
         body: formData,
-
       });
-
-
-
       const data = await response.json();
-
-
-
       if (response.ok && data.success) {
-
         setUploadStatus('success');
-
         setUploadedFilename(data.filename || file.name);
-
         setUploadMessage(data.message || '');
-
+        // Notes are ready: go back to the topic box to ask about them
+        setPromptTab('topic');
       } else {
-
         setUploadStatus('error');
-
         setUploadMessage(data.message || t('uploadFailed'));
-
       }
-
     } catch {
-
       setUploadStatus('error');
-
       setUploadMessage(t('uploadFailed'));
-
     }
-
-    
-
-    // Reset file input value so same file can be uploaded again if needed
-
-    e.target.value = '';
-
   };
 
+  const handleFileUpload = async (e) => {
+    await uploadFile(e.target.files?.[0]);
+    // Reset the input so the same file can be uploaded again
+    e.target.value = '';
+  };
 
+  // Open a saved example comic straight in the reader, no generation needed
+  const openSample = (index) => {
+    const sample = withAbsoluteUrls(SAMPLE_COMICS[index]);
+    generateControllerRef.current?.abort();
+    setFinishing(false);
+    setTopic(sample.topic);
+    setPanels(sample.panels);
+    setSourceCitation(sample.source_citation);
+    setGrounded(sample.grounded === true && GROUNDED_SOURCE_TYPES.includes(sample.source_citation?.source_type));
+    setStatus('success');
+    window.scrollTo({ top: 0 });
+  };
 
   const containerVariants = {
 
@@ -336,394 +348,233 @@ export default function Hero() {
 
 
 
-  // 1. IDLE STATE
+  // 1. IDLE STATE: the home page
+  const heroCards = [
+    { src: SAMPLE_COMICS[0].panels[0].static_image_url, index: 0 },
+    { src: SAMPLE_COMICS[1].panels[0].static_image_url, index: 1 },
+    { src: SAMPLE_COMICS[2].panels[0].static_image_url, index: 2 },
+    { src: SAMPLE_COMICS[3].panels[1].static_image_url, index: 3 },
+    { src: SAMPLE_COMICS[1].panels[1].static_image_url, index: 1 },
+  ];
+
+  const focusPrompt = () => {
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+    setPromptTab('topic');
+    setTimeout(() => topicInputRef.current?.focus({ preventScroll: true }), 450);
+  };
+
+  const tabClass = (active) =>
+    `flex-1 sm:flex-none px-4 h-9 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+      active ? 'bg-surface-raised text-text-primary shadow-card' : 'text-text-muted hover:text-text-primary'
+    }`;
 
   const renderIdle = () => (
-
-    <motion.div 
-
-      className="w-full max-w-4xl text-center space-y-6"
-
-      variants={containerVariants}
-
-      initial="hidden"
-
-      animate="visible"
-
+    <motion.div
       key="idle"
-
+      className="w-full max-w-7xl flex flex-col gap-20 sm:gap-28"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0, transition: T.exit }}
     >
-
-      <motion.h2 
-
-        className="text-4xl md:text-5xl lg:text-6xl font-fraunces font-medium leading-[1.15] tracking-tight text-text-primary"
-
-        variants={itemVariants}
-
-      >
-
-        {t('heroTitle1')}{' '}
-        <motion.span
-          className="italic text-accent inline-block"
-          initial={reduceMotion ? false : { opacity: 0, filter: 'blur(14px)', y: 8 }}
-          animate={{ opacity: 1, filter: 'blur(0px)', y: 0 }}
-          transition={{ duration: 1.1, delay: 0.45, ease: 'easeOut' }}
-        >
-          {t('heroTitleHighlight')}
-        </motion.span>
-
-      </motion.h2>
-
-
-
-      <motion.p 
-
-        className="text-lg md:text-xl text-text-muted font-light max-w-2xl mx-auto"
-
-        variants={itemVariants}
-
-      >
-
-        {t('heroSubtitle')}
-
-      </motion.p>
-
-
-
-      <motion.div 
-
-        className="w-full max-w-xl mx-auto pt-10 flex flex-col gap-8"
-
-        variants={itemVariants}
-
-      >
-
-        {/* Prompt box: a light travels around its border */}
-        <div className="relative rounded-2xl p-px overflow-hidden shadow-[0_0_40px_rgba(232,163,61,0.12)] focus-within:shadow-[0_0_50px_rgba(232,163,61,0.25)] transition-shadow">
-          <div className="absolute inset-[-100%] prompt-glow" aria-hidden="true" />
-          <div className="absolute inset-0 rounded-2xl border border-border-dark" aria-hidden="true" />
-          <div className="relative flex flex-col sm:flex-row gap-2 rounded-2xl bg-surface/95 backdrop-blur-md p-2">
-            <div className="relative flex-1">
-              <input
-                type="text"
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                onFocus={() => setInputFocused(true)}
-                onBlur={() => setInputFocused(false)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleGenerate();
-                }}
-                aria-label={t('inputPlaceholder')}
-                placeholder={typedExample ? '' : t('inputPlaceholder')}
-                className="w-full bg-transparent text-text-primary placeholder-text-muted rounded-xl px-5 py-4 text-lg focus:outline-none"
-              />
-              {typedExample && (
-                <span className="pointer-events-none absolute inset-y-0 start-5 flex items-center text-lg text-text-muted" aria-hidden="true">
-                  {typedExample}
-                  <span className="type-caret" />
-                </span>
-              )}
-            </div>
-            <motion.button
-              onClick={() => handleGenerate()}
-              whileHover={{ scale: 1.02, filter: "brightness(1.1)" }}
-              whileTap={{ scale: 0.98 }}
-              className="group inline-flex items-center justify-center gap-2 bg-accent text-charcoal font-medium text-lg px-7 py-4 rounded-xl cursor-pointer transition-colors"
+      {/* Hero */}
+      <section className="grid grid-cols-1 lg:grid-cols-[1.05fr_1fr] gap-6 lg:gap-12 items-center lg:min-h-[calc(100svh-10rem)]">
+        <motion.div className="text-center lg:text-start" variants={containerVariants} initial="hidden" animate="visible">
+          <motion.p variants={itemVariants} className="inline-flex items-center gap-2 px-3 py-1 mb-6 rounded-full border border-border-dark bg-surface/70 text-xs font-medium text-text-muted">
+            <span className="relative flex h-2 w-2" aria-hidden="true">
+              <span className="absolute inset-0 rounded-full bg-accent/60 animate-ping" />
+              <span className="relative h-2 w-2 rounded-full bg-accent" />
+            </span>
+            {t('heroEyebrow')}
+          </motion.p>
+          <motion.h2
+            className="text-4xl sm:text-5xl xl:text-[3.5rem] font-fraunces font-medium leading-[1.12] tracking-tight text-text-primary"
+            variants={itemVariants}
+          >
+            {t('heroTitle1')}{' '}
+            <motion.span
+              className="italic text-accent inline-block"
+              initial={reduceMotion ? false : { opacity: 0, filter: 'blur(14px)', y: 8 }}
+              animate={{ opacity: 1, filter: 'blur(0px)', y: 0 }}
+              transition={{ duration: 1.1, delay: 0.45, ease: 'easeOut' }}
             >
-              {t('explainIt')}
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 transition-transform group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
-              </svg>
-            </motion.button>
-          </div>
-        </div>
+              {t('heroTitleHighlight')}
+            </motion.span>
+          </motion.h2>
+          <motion.p className="mt-5 text-lg md:text-xl text-text-muted font-light max-w-xl mx-auto lg:mx-0" variants={itemVariants}>
+            {t('heroSubtitle')}
+          </motion.p>
 
-        {/* Trending Topic Pills */}
-        <div className="flex flex-col items-center gap-2 -mt-4">
-          <div className="flex items-center gap-1.5 text-xs text-text-muted">
-            <span className="text-accent text-xs">✨</span>
-            <span className="text-xs uppercase tracking-wider font-semibold text-text-muted/80">
-              {t('trending')}:
-            </span>
-          </div>
-          <div className="flex flex-wrap justify-center gap-2 max-w-xl">
-            {TRENDING_TOPICS.map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                onClick={() => handleSelectTrending(item.label)}
-                className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface/80 hover:bg-surface-raised border border-border-dark hover:border-accent/60 text-xs text-text-muted hover:text-text-primary transition-all cursor-pointer shadow-sm hover:shadow-[0_0_12px_rgba(232,163,61,0.15)] active:scale-95"
-              >
-                <span>{item.icon}</span>
-                <span className="font-medium group-hover:text-accent transition-colors">{item.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+          {/* Prompt card: ask a topic, or ground it in your own notes */}
+          <motion.div variants={itemVariants} className="mt-8 w-full max-w-xl mx-auto lg:mx-0">
+            <div className="relative rounded-2xl p-px overflow-hidden shadow-[0_0_40px_rgba(232,163,61,0.12)] focus-within:shadow-[0_0_50px_rgba(232,163,61,0.25)] transition-shadow">
+              <div className="absolute inset-[-100%] prompt-glow" aria-hidden="true" />
+              <div className="absolute inset-0 rounded-2xl border border-border-dark" aria-hidden="true" />
+              <div className="relative rounded-2xl bg-surface/95 backdrop-blur-md p-2">
+                <div role="tablist" aria-label={t('tabTopic')} className="flex gap-1 p-1 mb-2 rounded-xl bg-charcoal/60 w-full sm:w-fit">
+                  <button role="tab" type="button" aria-selected={promptTab === 'topic'} onClick={() => setPromptTab('topic')} className={tabClass(promptTab === 'topic')}>
+                    {t('tabTopic')}
+                  </button>
+                  <button role="tab" type="button" aria-selected={promptTab === 'notes'} onClick={() => setPromptTab('notes')} className={tabClass(promptTab === 'notes')}>
+                    {t('tabNotes')}
+                  </button>
+                </div>
 
-        {/* Product tour */}
-        <button
-          type="button"
-          onClick={() => setTourOpen(true)}
-          className="group mx-auto flex items-center gap-4 rounded-2xl border border-border-dark bg-surface/70 hover:bg-surface hover:border-accent/50 p-2 pe-5 text-start transition-all cursor-pointer hover:shadow-[0_0_24px_rgba(232,163,61,0.15)]"
-        >
-          <span className="relative h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-border-dark">
-            <img src="/tour/poster.jpg" alt="" className="h-full w-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />
-            <span className="absolute inset-0 flex items-center justify-center bg-black/30">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-charcoal shadow-[0_0_14px_rgba(232,163,61,0.7)] group-hover:scale-110 transition-transform">
-                <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5 ms-0.5 rtl:-scale-x-100" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
-              </span>
-            </span>
-          </span>
-          <span>
-            <span className="block text-sm font-medium text-text-primary group-hover:text-accent transition-colors">{t('tourButton')}</span>
-            <span className="block text-xs text-text-muted">{t('tourButtonSub')}</span>
-          </span>
-        </button>
+                <AnimatePresence mode="wait" initial={false}>
+                  {promptTab === 'topic' ? (
+                    <motion.div key="topic" role="tabpanel" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6, transition: T.exit }} transition={T.base}>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <div className="relative flex-1">
+                          <input
+                            ref={topicInputRef}
+                            type="text"
+                            value={topic}
+                            onChange={(e) => setTopic(e.target.value)}
+                            onFocus={() => { setInputFocused(true); preloadLoadingScene(); }}
+                            onBlur={() => setInputFocused(false)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleGenerate();
+                            }}
+                            aria-label={t('inputPlaceholder')}
+                            placeholder={typedExample ? '' : t('inputPlaceholder')}
+                            className="w-full bg-transparent text-text-primary placeholder-text-muted rounded-xl px-4 py-4 text-lg focus:outline-none"
+                          />
+                          {typedExample && (
+                            <span className="pointer-events-none absolute inset-y-0 start-4 flex items-center text-lg text-text-muted" aria-hidden="true">
+                              {typedExample}
+                              <span className="type-caret" />
+                            </span>
+                          )}
+                        </div>
+                        <motion.button
+                          onClick={() => handleGenerate()}
+                          whileHover={{ scale: 1.02, filter: 'brightness(1.1)' }}
+                          whileTap={{ scale: 0.98 }}
+                          className="group inline-flex items-center justify-center gap-2 bg-accent text-charcoal font-medium text-lg px-7 py-4 rounded-xl cursor-pointer transition-colors"
+                        >
+                          {t('explainIt')}
+                          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 transition-transform group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5" aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
+                          </svg>
+                        </motion.button>
+                      </div>
+                      {uploadStatus === 'success' && (
+                        <p className="px-3 pt-2 pb-1 text-xs text-accent text-start">{t('notesReady', { name: uploadedFilename })}</p>
+                      )}
+                    </motion.div>
+                  ) : (
+                    <motion.div key="notes" role="tabpanel" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6, transition: T.exit }} transition={T.base}>
+                      <label
+                        onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+                        onDragLeave={() => setDragActive(false)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDragActive(false);
+                          uploadFile(e.dataTransfer.files?.[0]);
+                        }}
+                        className={`flex flex-col items-center justify-center gap-2 min-h-[7.5rem] px-4 py-5 rounded-xl border-2 border-dashed text-center transition-colors ${
+                          uploadStatus === 'uploading' ? 'cursor-wait border-accent/50' : dragActive ? 'border-accent bg-accent/5 cursor-copy' : 'border-border-dark hover:border-accent/50 cursor-pointer'
+                        }`}
+                      >
+                        <input type="file" className="sr-only" accept=".txt,.pdf" onChange={handleFileUpload} disabled={uploadStatus === 'uploading'} />
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} className="w-7 h-7 text-accent" aria-hidden="true">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+                        </svg>
+                        <span className="text-sm text-text-primary">{uploadStatus === 'uploading' ? t('uploading') : t('dropNotes')}</span>
+                        <span className="text-xs text-text-muted">{t('groundInNotes')}</span>
+                        {uploadStatus === 'error' && <span role="alert" className="text-xs text-red-400">{uploadMessage}</span>}
+                      </label>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
+          </motion.div>
 
-{/* Upload Section */}
+          {/* Trending topics */}
+          <motion.div variants={itemVariants} className="mt-6 flex flex-col items-center lg:items-start gap-2">
+            <span className="text-xs font-semibold text-text-muted/80">{t('trending')}</span>
+            <div className="flex flex-wrap justify-center lg:justify-start gap-2 max-w-xl">
+              {TRENDING_TOPICS.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => handleSelectTrending(item.label)}
+                  className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface/80 hover:bg-surface-raised border border-border-dark hover:border-accent/60 text-xs text-text-muted hover:text-text-primary transition-all cursor-pointer active:scale-95"
+                >
+                  <span aria-hidden="true">{item.icon}</span>
+                  <span className="font-medium group-hover:text-accent transition-colors">{item.label}</span>
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        </motion.div>
 
-        <div className="flex flex-col items-center gap-4 border-t border-border-dark pt-6 w-full relative">
+        <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ ...T.slow, delay: 0.3 }}>
+          <HeroVisual cards={heroCards} onOpen={openSample} />
+        </motion.div>
+      </section>
 
-          <div className="absolute -top-3 px-4 bg-charcoal text-xs text-text-muted uppercase tracking-wider">{t('or')}</div>
-
-          
-
-          <p className="text-sm text-text-muted font-light mt-2">{t('groundInNotes')}</p>
-
-          
-
-          <div className="flex flex-col items-center gap-2">
-
-            <label className={`
-
-              relative flex items-center justify-center gap-2 px-5 py-2.5 
-
-              bg-surface border border-border-dark rounded-lg 
-
-              transition-all duration-300 text-sm shadow-sm
-
-              ${uploadStatus === 'uploading' ? 'opacity-80 cursor-wait' : 'hover:border-accent/60 hover:text-text-primary text-text-muted cursor-pointer hover:shadow-[0_0_10px_rgba(232,163,61,0.1)]'}
-
-            `}>
-
-              <input 
-
-                type="file" 
-
-                className="hidden" 
-
-                accept=".txt,.pdf"
-
-                onChange={handleFileUpload}
-
-                disabled={uploadStatus === 'uploading'}
-
-              />
-
-              
-
-              {uploadStatus === 'uploading' ? (
-
-                <>
-
-                  <div className="w-2.5 h-2.5 rounded-full bg-accent animate-pulse" />
-
-                  <span className="text-text-primary">{t('uploading')}</span>
-
-                </>
-
-              ) : (
-
-                <span>{t('uploadTxtPdf')}</span>
-
-              )}
-
-            </label>
-
-
-
-            {uploadStatus === 'success' && (
-
-              <motion.p 
-
-                initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }}
-
-                className="text-accent text-xs font-medium tracking-wide mt-2"
-
-              >
-
-                {t('uploadSuccess', { name: uploadedFilename })}
-
-              </motion.p>
-
-            )}
-
-            
-
-            {uploadStatus === 'error' && (
-
-              <motion.p 
-
-                initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }}
-
-                className="text-red-400/80 text-xs font-light mt-2"
-
-              >
-
-                {uploadMessage}
-
-              </motion.p>
-
-            )}
-
-          </div>
-
-        </div>
-
-      </motion.div>
-
+      <ExampleGallery samples={SAMPLE_COMICS} onOpen={openSample} t={t} />
+      <HowItWorks t={t} />
+      <FeatureGrid t={t} onOpenTour={() => setTourOpen(true)} />
+      <ClosingCta t={t} onStart={focusPrompt} />
     </motion.div>
-
   );
-
-
 
   // 2. LOADING STATE: real progress streamed from the backend
 
-  const renderLoading = () => <GenerationProgress key="loading" progress={progress} topic={topic.trim()} onOpenTour={() => setTourOpen(true)} />;
+  const renderLoading = () => <GenerationProgress key="loading" progress={progress} finishing={finishing} topic={topic.trim()} onOpenTour={() => setTourOpen(true)} />;
 
 
 
-  // 3. REFUSED STATE
+  // 3. REFUSED STATE: no real source was found for the topic
+  const backIcon = (
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 rtl:-scale-x-100" aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
+    </svg>
+  );
+  const goHome = (tab = 'topic') => {
+    setPromptTab(tab);
+    setStatus('idle');
+    setTimeout(() => topicInputRef.current?.focus(), 350);
+  };
 
   const renderRefused = () => (
-
-    <motion.div
-
+    <StatusScreen
       key="refused"
-
-      initial={{ opacity: 0, scale: 0.95, y: 20 }}
-
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-
-      exit={{ opacity: 0, scale: 0.95, y: -20 }}
-
-      transition={T.base}
-
-      className="w-full max-w-2xl relative"
-
-    >
-
-      <div className="absolute inset-0 bg-accent/5 rounded-3xl blur-2xl" />
-
-      <div className="relative flex flex-col items-center text-center p-10 md:p-14 bg-surface border border-border-dark rounded-3xl shadow-xl overflow-hidden">
-
-        {/* Subtle top edge glow */}
-
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-px bg-gradient-to-r from-transparent via-accent/30 to-transparent" />
-
-        
-
-        {/* Icon */}
-
-        <div className="mb-8 relative">
-
-          <div className="absolute inset-0 bg-accent/20 rounded-full blur-xl" />
-
-          <div className="relative bg-charcoal p-4 rounded-2xl border border-border-dark text-accent shadow-[0_0_15px_rgba(232,163,61,0.15)]">
-
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-8 h-8">
-
-              <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m3.75 9v6m3-3H9m1.5-12H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-
-            </svg>
-
-          </div>
-
-        </div>
-
-
-
-        <p className="text-accent text-xs font-semibold tracking-[0.2em] uppercase mb-4">{t('topicNotGrounded')}</p>
-
-        <p className="text-xl md:text-2xl text-text-primary font-fraunces leading-relaxed max-w-lg mb-10">
-
-          {errorMessage}
-
-        </p>
-
-
-
-        <motion.button 
-
-          onClick={() => setStatus('idle')}
-
-          whileHover={{ scale: 1.02 }}
-
-          whileTap={{ scale: 0.98 }}
-
-          className="group relative flex items-center justify-center gap-3 px-8 py-3.5 border border-border-dark bg-charcoal text-text-muted rounded-xl overflow-hidden cursor-pointer shadow-sm hover:border-text-muted hover:text-text-primary transition-all duration-300"
-
-        >
-
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 group-hover:-translate-x-1 rtl:-scale-x-100 rtl:group-hover:translate-x-1 transition-transform duration-300">
-
-            <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
-
-          </svg>
-
-          <span className="text-sm font-medium tracking-wide relative z-10">{t('searchAnotherTopic')}</span>
-
-        </motion.button>
-
-      </div>
-
-    </motion.div>
-
+      kind="search"
+      eyebrow={t('topicNotGrounded')}
+      title={topic || undefined}
+      message={errorMessage}
+      secondary={{ label: t('useNotesInstead'), onClick: () => goHome('notes') }}
+      primary={{ label: t('searchAnotherTopic'), icon: backIcon, onClick: () => goHome('topic') }}
+    />
   );
 
-
-
-  // 4. ERROR STATE
-
+  // 4. ERROR STATE: the server failed or could not be reached
   const renderError = () => (
-
-    <motion.div
-
+    <StatusScreen
       key="error"
-
-      initial={{ opacity: 0, y: 20 }}
-
-      animate={{ opacity: 1, y: 0 }}
-
-      exit={{ opacity: 0, y: -20 }}
-
-      className="w-full max-w-xl text-center space-y-4"
-
+      kind="error"
+      eyebrow={t(errorTitleKey)}
+      title={t('errorTitle')}
+      message={errorMessage}
+      secondary={{ label: t('changeTopic'), onClick: () => goHome('topic') }}
+      primary={topic.trim()
+        ? {
+          label: t('tryAgain'),
+          icon: (
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992V4.356M2.985 19.644v-4.992h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182" />
+            </svg>
+          ),
+          onClick: () => handleGenerate(topic),
+        }
+        : undefined}
     >
-
-      <p className="text-red-400 text-sm font-semibold tracking-widest uppercase">{t(errorTitleKey)}</p>
-
-      <p className="text-lg text-red-200/80 font-light">{errorMessage}</p>
-
-      <button 
-
-        onClick={() => setStatus('idle')}
-
-        className="mt-8 text-sm text-text-primary underline hover:text-red-400 transition-colors cursor-pointer"
-
-      >
-
-        {t('tryAgain')}
-
-      </button>
-
-    </motion.div>
-
+      <p className="mt-6 text-xs text-text-muted/80">{t('errorHint')}</p>
+    </StatusScreen>
   );
-
-
 
   // 5. SUCCESS STATE
 
@@ -778,19 +629,50 @@ export default function Hero() {
 
       {/* Top Bar */}
 
-      <header className="relative z-20 w-full max-w-7xl mx-auto px-4 py-8 flex justify-between items-center">
-
-        <h1 className="font-fraunces text-2xl font-medium tracking-wide">ExplainIT</h1>
-
-        {status !== 'success' && <LanguageSwitcher />}
-
+      <header
+        className={`sticky top-0 z-20 w-full transition-[background-color,border-color,backdrop-filter] duration-300 border-b ${
+          scrolled ? 'bg-charcoal/80 backdrop-blur-xl border-border-dark' : 'bg-transparent border-transparent'
+        }`}
+      >
+        <div className={`max-w-7xl mx-auto px-4 flex items-center justify-between gap-4 transition-[padding] duration-300 ${scrolled ? 'py-3' : 'py-5 sm:py-6'}`}>
+          <h1 className="font-fraunces text-2xl font-medium tracking-wide">
+            {status === 'idle' ? (
+              'ExplainIT'
+            ) : (
+              <button type="button" onClick={() => setStatus('idle')} className="cursor-pointer hover:text-accent transition-colors">ExplainIT</button>
+            )}
+          </h1>
+          {status === 'idle' && (
+            <nav aria-label="ExplainIT" className="hidden md:flex items-center gap-1 text-sm">
+              {[['examples', 'navExamples'], ['how', 'navHow'], ['features', 'navFeatures']].map(([id, key]) => (
+                <a key={id} href={`#${id}`} className="px-3 py-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface/70 transition-colors">
+                  {t(key)}
+                </a>
+              ))}
+            </nav>
+          )}
+          <div className="flex items-center gap-2">
+            {status === 'idle' && (
+              <button
+                type="button"
+                onClick={() => setTourOpen(true)}
+                className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-border-dark bg-surface/70 text-xs font-medium text-text-muted hover:text-text-primary hover:border-accent/50 transition-colors cursor-pointer"
+                aria-label={t('tourButton')}
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" className="w-3 h-3 text-accent rtl:-scale-x-100" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
+                {t('tourShort')}
+              </button>
+            )}
+            {status !== 'success' && <LanguageSwitcher />}
+          </div>
+        </div>
       </header>
 
 
 
       {/* Main Content */}
 
-      <main className="relative flex-1 flex flex-col items-center justify-center px-4 pb-24">
+      <main className="relative flex-1 flex flex-col items-center justify-center px-4 pt-2 pb-16 sm:pb-24">
 
         <AnimatePresence mode="wait">
 
@@ -807,6 +689,8 @@ export default function Hero() {
         </AnimatePresence>
 
       </main>
+
+      {status === 'idle' && <SiteFooter t={t} />}
 
       <AnimatePresence>
         {tourOpen && <TourVideoModal onClose={() => setTourOpen(false)} />}

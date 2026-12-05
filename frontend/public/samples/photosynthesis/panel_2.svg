@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="100%" height="100%" font-family="'Comic Sans MS','Comic Neue','Chalkboard SE',sans-serif">
+  
+  <style>
+.a-bob,.a-sway,.a-wiggle,.a-blink,.a-pulse,.a-spin,.a-drift,.a-rise,.a-twinkle,.a-pop,.a-shake{transform-box:fill-box;transform-origin:center}
+.a-flow{stroke-dasharray:14 8}
+@media (prefers-reduced-motion:no-preference){
+.a-bob{animation:ex-bob 3.2s ease-in-out infinite}
+.a-sway{animation:ex-sway 4s ease-in-out infinite}
+.a-wiggle{animation:ex-wiggle 1.8s ease-in-out infinite}
+.a-blink{animation:ex-blink 4.6s ease-in-out infinite}
+.a-pulse{animation:ex-pulse 2.4s ease-in-out infinite}
+.a-spin{animation:ex-spin 14s linear infinite}
+.a-drift{animation:ex-drift 6s ease-in-out infinite}
+.a-rise{animation:ex-rise 3.6s ease-in infinite}
+.a-twinkle{animation:ex-twinkle 2.2s ease-in-out infinite}
+.a-flow{animation:ex-flow 1.1s linear infinite}
+.a-pop{animation:ex-pop .7s cubic-bezier(.34,1.56,.64,1) both}
+.a-shake{animation:ex-shake 3s ease-in-out infinite}
+.a-d1{animation-delay:.35s}.a-d2{animation-delay:.7s}.a-d3{animation-delay:1.05s}
+}
+@keyframes ex-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@keyframes ex-sway{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
+@keyframes ex-wiggle{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}
+@keyframes ex-blink{0%,90%,100%{transform:scaleY(1)}94%{transform:scaleY(.1)}}
+@keyframes ex-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+@keyframes ex-spin{to{transform:rotate(360deg)}}
+@keyframes ex-drift{0%,100%{transform:translateX(0)}50%{transform:translateX(18px)}}
+@keyframes ex-rise{0%{transform:translateY(0);opacity:0}15%{opacity:1}100%{transform:translateY(-60px);opacity:0}}
+@keyframes ex-twinkle{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+@keyframes ex-flow{to{stroke-dashoffset:-44}}
+@keyframes ex-pop{0%{transform:scale(0);opacity:0}100%{transform:scale(1);opacity:1}}
+@keyframes ex-shake{0%,84%,100%{transform:rotate(0)}88%{transform:rotate(-7deg)}92%{transform:rotate(7deg)}96%{transform:rotate(-4deg)}}
+</style><defs>
+    
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="2.2" fill="#1B1B1F" opacity="0.12" />
+    </pattern>
+
+    
+    <style>
+      
+      
+      
+      
+      
+      
+      
+
+      .a-bob {  transform-origin: center; }
+      .a-sway {  transform-origin: bottom center; }
+      .a-pulse {  transform-origin: center; }
+      .a-blink {  transform-origin: center; }
+      .a-pop {  transform-origin: center; }
+      .a-rise1 {  }
+      .a-rise2 {  }
+      .a-spin {  transform-origin: center; }
+
+      .a-d1 {  }
+    </style>
+  </defs>
+
+  
+  <rect x="10" y="10" width="780" height="780" rx="18" fill="#FFF4D6" />
+  
+  
+  <rect x="10" y="140" width="780" height="650" fill="url(#dots)" clip-path="url(#panelClip)" />
+  
+  
+  <path d="M10 520 L790 520" stroke="#1B1B1F" stroke-width="6" fill="none" />
+  <rect x="10" y="520" width="780" height="270" fill="#2EC4B6" opacity="0.25" />
+
+  
+  
+  <g stroke="#1B1B1F" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+    
+    <path d="M150 520 L650 520 L670 560 L130 560 Z" fill="#FF9F1C" />
+    
+    <path d="M180 560 L160 730" stroke-width="8" />
+    <path d="M620 560 L640 730" stroke-width="8" />
+    <path d="M220 560 L210 700" stroke-width="6" />
+    <path d="M580 560 L590 700" stroke-width="6" />
+  </g>
+
+  
+  
+  <g class="a-sway"><g>
+    
+    <g stroke="#1B1B1F" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+      
+      <path d="M400 240 C520 240 580 340 540 450 C500 560 400 580 400 580 C400 580 300 560 260 450 C220 340 280 240 400 240 Z" fill="#65BE73" />
+      
+      <path d="M400 240 C460 240 510 270 540 330 C510 300 460 280 400 280 C340 280 290 300 260 330 C290 270 340 240 400 240 Z" fill="#58A864" opacity="0.6" />
+
+      
+      <path d="M400 240 C395 210 370 190 350 200 C340 205 340 220 355 225 C375 230 390 235 400 240 Z" fill="#7BD389" />
+      <path d="M400 240 C405 210 430 190 450 200 C460 205 460 220 445 225 C425 230 410 235 400 240 Z" fill="#7BD389" />
+
+      
+      
+      <path d="M280 430 C230 440 210 490 240 510" fill="none" stroke-width="6" />
+      
+      <path d="M520 430 C580 430 590 490 560 520" fill="none" stroke-width="6" />
+    </g>
+
+    
+    <g class="a-bob"><g>
+      
+      <circle cx="340" cy="385" r="18" fill="#FF5A5F" opacity="0.6" />
+      <circle cx="460" cy="385" r="18" fill="#FF5A5F" opacity="0.6" />
+
+      
+      <g class="a-blink"><g>
+        
+        <ellipse cx="360" cy="360" rx="14" ry="20" fill="#1B1B1F" />
+        <ellipse cx="356" cy="352" rx="5" ry="7" fill="#FFF4D6" />
+        <ellipse cx="365" cy="368" rx="2" ry="3" fill="#FFF4D6" />
+        
+        
+        <ellipse cx="440" cy="360" rx="14" ry="20" fill="#1B1B1F" />
+        <ellipse cx="436" cy="352" rx="5" ry="7" fill="#FFF4D6" />
+        <ellipse cx="445" cy="368" rx="2" ry="3" fill="#FFF4D6" />
+      </g>
+
+      
+      </g><path d="M375 390 Q400 425 425 390" fill="none" stroke="#1B1B1F" stroke-width="5" stroke-linecap="round" />
+
+      
+      <g stroke="#1B1B1F" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M370 240 L430 240 L420 210 L380 210 Z" fill="#FFF4D6" />
+        <path d="M350 210 C340 170 380 150 400 170 C420 150 460 170 450 210 C465 220 455 240 430 240 L370 240 C345 240 335 220 350 210 Z" fill="#FFF4D6" />
+        
+        <path d="M400 170 C420 150 460 170 450 210 C457 215 455 228 440 235 C420 200 400 170 400 170 Z" fill="#E5DAC2" />
+      </g>
+    </g>
+  </g></g>
+
+  
+  </g><g stroke="#1B1B1F" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+    
+    <ellipse cx="400" cy="480" rx="90" ry="25" fill="#3FA7F5" />
+    
+    
+    <g class="a-pulse"><ellipse cx="400" cy="485" rx="82" ry="20" fill="#7BD389" />
+    
+    </g><path d="M350 480 Q400 470 450 480" fill="none" stroke="#FFF" stroke-width="4" opacity="0.7" />
+
+    
+    <path d="M310 480 C310 550 490 550 490 480 Z" fill="#3FA7F5" />
+    
+    <path d="M310 480 C310 550 490 550 490 480 C490 550 310 550 310 480 Z" fill="#2E86C1" opacity="0.3" />
+    <path d="M325 500 C350 535 450 535 475 500 C440 525 360 525 325 500 Z" fill="#FFF" opacity="0.3" />
+  </g>
+
+  
+  <g class="a-rise1" stroke="#1B1B1F" stroke-width="4" stroke-linecap="round">
+    <path d="M360 460 C360 445 370 440 375 445 C380 450 360 465 360 460 Z" fill="#3FA7F5" />
+  </g>
+  <g class="a-rise2" stroke="#1B1B1F" stroke-width="4" stroke-linecap="round">
+    <path d="M430 450 C430 435 440 430 445 435 C450 440 430 455 430 450 Z" fill="#3FA7F5" />
+  </g>
+
+  
+  <g class="a-bob"><g stroke="#1B1B1F" stroke-width="4">
+    <circle cx="270" cy="380" r="16" fill="#FFF4D6" opacity="0.9" />
+    <text x="270" y="386" font-family="'Comic Sans MS','Comic Neue',sans-serif" font-size="12" font-weight="bold" fill="#1B1B1F" text-anchor="middle">CO₂</text>
+    
+    <circle cx="510" cy="360" r="20" fill="#FFF4D6" opacity="0.9" />
+    <text x="510" y="366" font-family="'Comic Sans MS','Comic Neue',sans-serif" font-size="14" font-weight="bold" fill="#1B1B1F" text-anchor="middle">CO₂</text>
+  </g>
+
+  
+  </g><g class="a-spin"><g stroke="#1B1B1F" stroke-width="3" stroke-linecap="round" fill="#FFD23F">
+    <path d="M 400 430 L 405 445 L 420 450 L 405 455 L 400 470 L 395 455 L 380 450 L 395 445 Z" />
+  </g>
+  </g><g class="a-pulse"><g stroke="#1B1B1F" stroke-width="3" stroke-linecap="round" fill="#FFD23F">
+    <path d="M 330 440 L 333 448 L 341 451 L 333 454 L 330 462 L 327 454 L 319 451 L 327 448 Z" />
+    <path d="M 470 420 L 473 428 L 481 431 L 473 434 L 470 442 L 467 434 L 459 431 L 467 428 Z" />
+  </g>
+
+  
+  </g><g class="a-pop a-d1"><g transform="rotate(-8 650 230)">
+    
+    <text x="654" y="234" font-family="'Trebuchet MS','Segoe UI',sans-serif" font-weight="800" font-size="52" fill="#E5DAC2" text-anchor="middle">MIX!</text>
+    
+    <text x="650" y="230" font-family="'Trebuchet MS','Segoe UI',sans-serif" font-weight="800" font-size="52" fill="#FF5A5F" stroke="#1B1B1F" stroke-width="4" text-anchor="middle" paint-order="stroke fill">MIX!</text>
+  </g>
+
+  
+  </g><g class="a-pop"><g transform="translate(0 114.0) translate(0,0)">
+    
+    
+    <rect x="230.0" y="30.0" width="340.0" height="76.7" rx="24" fill="#FFF4D6" stroke="#1B1B1F" stroke-width="5" />
+    
+    
+    <path d="M 350 104 L 365 135 L 390 104 Z" fill="#FFF4D6" stroke="#1B1B1F" stroke-width="5" stroke-linejoin="round" />
+    <path d="M 354 104 L 386 104" stroke="#FFF4D6" stroke-width="6" /> 
+
+    
+    <text x="400" y="62" font-family="'Comic Sans MS','Comic Neue','Chalkboard SE',sans-serif" font-size="24" font-weight="bold" fill="#1B1B1F" text-anchor="middle">
+      <tspan x="400" dy="0">Watch me mix water</tspan>
+      <tspan x="400" dy="28">and air!</tspan>
+    </text>
+  </g>
+
+  
+  </g><rect x="10" y="10" width="780" height="780" rx="18" fill="none" stroke="#1B1B1F" stroke-width="8" />
+<g><rect x="30" y="30" width="406" height="100" rx="12" fill="#1B1B1F" /><rect x="24" y="24" width="406" height="100" rx="12" fill="#FFD23F" stroke="#1B1B1F" stroke-width="5" /><text x="48" y="60" fill="#1B1B1F" font-family="'Trebuchet MS','Segoe UI',sans-serif" font-size="19" font-weight="800" letter-spacing="2">STEP 2</text><text x="48" y="104" fill="#1B1B1F" font-family="'Trebuchet MS','Segoe UI',sans-serif" font-size="32" font-weight="800">Mixing Water and Air</text></g></svg>

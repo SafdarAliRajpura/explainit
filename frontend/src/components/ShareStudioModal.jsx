@@ -3,7 +3,8 @@ import { API_ENDPOINTS, CLIENT_HEADERS, readErrorDetail } from '../config/api';
 import { useState, useEffect, useRef, useId } from 'react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
+import { T } from '../config/motion';
 
 import { jsPDF } from 'jspdf';
 
@@ -95,6 +96,32 @@ export default function ShareStudioModal({
   const panelCount = panels?.length || 3;
 
   const totalSlides = panelCount + 2; // Cover + Panels (3) + Summary Slide = 5
+
+  // Slides turn like pages; the direction decides which way
+  const [slideDir, setSlideDir] = useState(1);
+  const goToSlide = (target) => {
+    const next = Math.max(0, Math.min(totalSlides - 1, target));
+    if (next === currentSlide) return;
+    setSlideDir(next > currentSlide ? 1 : -1);
+    setCurrentSlide(next);
+  };
+  const stepSlideRef = useRef(null);
+  useEffect(() => { stepSlideRef.current = (delta) => goToSlide(currentSlide + delta); });
+
+  // Left and right arrow keys move between slides (not while typing)
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKey = (e) => {
+      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const rtl = document.documentElement.dir === 'rtl';
+      const forward = (e.key === 'ArrowRight') !== rtl;
+      e.preventDefault();
+      stepSlideRef.current?.(forward ? 1 : -1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen]);
 
 
 
@@ -1230,7 +1257,38 @@ export default function ShareStudioModal({
 
             {/* Simulated Carousel Slide Frame */}
 
-            <div className="relative w-full max-w-sm aspect-[4/5] rounded-xl border border-border-dark bg-surface shadow-xl overflow-hidden p-4 flex flex-col justify-between">
+            <div className="relative w-full max-w-sm aspect-[4/5]" style={{ perspective: 1600 }}>
+              {/* The next slides peeking out behind, like a stack of cards */}
+              {currentSlide < totalSlides - 1 && (
+                <>
+                  <div className="absolute inset-0 rounded-xl border border-border-dark bg-surface-raised translate-x-3 translate-y-2 rotate-[3deg] opacity-50" aria-hidden="true" />
+                  <div className="absolute inset-0 rounded-xl border border-border-dark bg-surface-raised translate-x-1.5 translate-y-1 rotate-[1.5deg] opacity-80" aria-hidden="true" />
+                </>
+              )}
+              <AnimatePresence mode="popLayout" initial={false} custom={slideDir}>
+                <motion.div
+                  key={currentSlide}
+                  custom={slideDir}
+                  variants={{
+                    enter: (d) => ({ opacity: 0, rotateY: d > 0 ? 35 : -35, x: d > 0 ? 40 : -40 }),
+                    center: { opacity: 1, rotateY: 0, x: 0, transition: T.slow },
+                    exit: (d) => ({ opacity: 0, rotateY: d > 0 ? -60 : 60, x: d > 0 ? -60 : 60, transition: T.base }),
+                  }}
+                  initial="enter"
+                  animate="center"
+                  exit="exit"
+                  drag="x"
+                  dragConstraints={{ left: 0, right: 0 }}
+                  dragElastic={0.25}
+                  onDragEnd={(e, info) => {
+                    const rtl = document.documentElement.dir === 'rtl';
+                    if (Math.abs(info.offset.x) < 60) return;
+                    const forward = (info.offset.x < 0) !== rtl;
+                    goToSlide(currentSlide + (forward ? 1 : -1));
+                  }}
+                  style={{ transformOrigin: slideDir > 0 ? 'left center' : 'right center' }}
+                  className="absolute inset-0 rounded-xl border border-border-dark bg-surface shadow-raised overflow-hidden p-4 flex flex-col justify-between cursor-grab active:cursor-grabbing touch-pan-y"
+                >
 
               
 
@@ -1378,7 +1436,10 @@ export default function ShareStudioModal({
 
               </div>
 
+            </motion.div>
+              </AnimatePresence>
             </div>
+            
 
 
 
@@ -1388,7 +1449,7 @@ export default function ShareStudioModal({
 
               <button
 
-                onClick={() => setCurrentSlide(prev => Math.max(0, prev - 1))}
+                onClick={() => goToSlide(currentSlide - 1)}
 
                 disabled={currentSlide === 0}
 
@@ -1420,7 +1481,7 @@ export default function ShareStudioModal({
 
                     key={i}
 
-                    onClick={() => setCurrentSlide(i)}
+                    onClick={() => goToSlide(i)}
 
                     aria-label={t('goToSlide', { num: i + 1 })}
 
@@ -1428,7 +1489,7 @@ export default function ShareStudioModal({
 
                     className={`w-2.5 h-2.5 rounded-full transition-all cursor-pointer ${
 
-                      i === currentSlide ? 'bg-accent scale-125' : 'bg-border-dark hover:bg-text-muted'
+                      i === currentSlide ? 'bg-accent w-6' : 'bg-border-dark hover:bg-text-muted'
 
                     }`}
 
@@ -1442,7 +1503,7 @@ export default function ShareStudioModal({
 
               <button
 
-                onClick={() => setCurrentSlide(prev => Math.min(totalSlides - 1, prev + 1))}
+                onClick={() => goToSlide(currentSlide + 1)}
 
                 disabled={currentSlide === totalSlides - 1}
 
