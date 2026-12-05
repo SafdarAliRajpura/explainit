@@ -2,6 +2,7 @@ import { useLanguage } from '../hooks/useLanguage';
 import { API_ENDPOINTS } from '../config/api';
 import { useState, useEffect, useRef, useMemo, useId } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { T } from '../config/motion';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 
 // Monotonic ids for chat messages (generated in event handlers, never during render)
@@ -36,7 +37,10 @@ function FormattedMessage({ text }) {
 
         // Bullet lists (* or -)
         if (trimmed.startsWith('* ') || trimmed.startsWith('- ')) {
-          const items = trimmed.split(/\n\s*[*|-]\s+/).filter(Boolean);
+          const items = trimmed
+            .split(/\n(?=\s*[*-]\s+)/)
+            .map((line) => line.replace(/^\s*[*-]\s+/, '').trim())
+            .filter(Boolean);
           return (
             <ul key={bIdx} className="space-y-1.5 pl-2">
               {items.map((item, iIdx) => (
@@ -51,7 +55,10 @@ function FormattedMessage({ text }) {
 
         // Numbered lists (1. , 2. )
         if (/^\d+\.\s+/.test(trimmed)) {
-          const items = trimmed.split(/\n\s*\d+\.\s+/).filter(Boolean);
+          const items = trimmed
+            .split(/\n(?=\s*\d+\.\s+)/)
+            .map((line) => line.replace(/^\s*\d+\.\s+/, '').trim())
+            .filter(Boolean);
           return (
             <ol key={bIdx} className="space-y-1.5 pl-2">
               {items.map((item, iIdx) => (
@@ -95,7 +102,7 @@ function renderInlineFormatting(rawText) {
   return parts.map((part, idx) => {
     if (part.startsWith('`') && part.endsWith('`')) {
       return (
-        <code key={idx} className="px-1.5 py-0.5 rounded bg-[#1C1F26] text-accent font-mono text-xs border border-[#2D3139]">
+        <code key={idx} className="px-1.5 py-0.5 rounded bg-surface-raised text-accent font-mono text-xs border border-border-dark">
           {part.slice(1, -1)}
         </code>
       );
@@ -301,7 +308,7 @@ export default function PanelTutorDrawer({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.25 }}
+            transition={T.base}
             onClick={onClose}
             className="fixed inset-0 bg-black/70 backdrop-blur-sm cursor-pointer"
           />
@@ -316,12 +323,12 @@ export default function PanelTutorDrawer({
             initial={{ x: isRtl ? '-100%' : '100%' }}
             animate={{ x: 0 }}
             exit={{ x: isRtl ? '-100%' : '100%' }}
-            transition={{ type: 'spring', damping: 28, stiffness: 260 }}
-            className="relative z-10 w-full sm:w-[480px] md:w-[540px] max-w-full h-full bg-[#0E1013] border-s border-[#262930] shadow-2xl flex flex-col justify-between overflow-hidden outline-none"
+            transition={T.spring}
+            className="relative z-10 w-full sm:w-[480px] md:w-[540px] max-w-full h-full bg-charcoal border-s border-border-dark shadow-2xl flex flex-col justify-between overflow-hidden outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             {/* ── Top Header ────────────────────────────────────────── */}
-            <div className="p-4 sm:p-5 border-b border-[#20232A] bg-[#12151A]/80 backdrop-blur-md flex items-center justify-between shrink-0">
+            <div className="p-4 sm:p-5 border-b border-border-soft bg-surface/80 backdrop-blur-md flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-xl bg-accent/15 border border-accent/30 flex items-center justify-center text-accent shadow-sm">
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5" aria-hidden="true">
@@ -329,9 +336,9 @@ export default function PanelTutorDrawer({
                   </svg>
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <h3 id={titleId} className="font-semibold text-text-primary text-base">{t('interactiveStepTutor')}</h3>
-                    <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-accent/20 text-accent font-bold border border-accent/40">
+                    <span className="shrink-0 whitespace-nowrap text-xs uppercase tracking-wider px-2 py-0.5 rounded-full bg-accent/20 text-accent font-bold border border-accent/40">
                       {t('panelOf', { current: panelNum, total: totalPanels })}
                     </span>
                   </div>
@@ -347,7 +354,7 @@ export default function PanelTutorDrawer({
                   onClick={handleClearHistory}
                   title={t('clearChatHistory')}
                   aria-label={t('clearChatHistory')}
-                  className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-[#1A1D24] transition-colors cursor-pointer"
+                  className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
@@ -357,7 +364,7 @@ export default function PanelTutorDrawer({
                 {/* Close Drawer Button */}
                 <button
                   onClick={onClose}
-                  className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-[#1A1D24] transition-colors cursor-pointer"
+                  className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
                   title={t('close')}
                   aria-label={t('close')}
                 >
@@ -369,16 +376,16 @@ export default function PanelTutorDrawer({
             </div>
 
             {/* ── Pinned Panel Reference Preview ─────────────────────── */}
-            <div className="px-4 sm:px-5 py-2.5 bg-[#14171E] border-b border-[#20232A] flex items-center justify-between text-xs">
+            <div className="px-4 sm:px-5 py-2.5 bg-surface border-b border-border-soft flex items-center justify-between text-xs">
               <div className="flex items-center gap-3 overflow-hidden">
                 {panelImage && (
-                  <div className="w-10 h-10 rounded-lg overflow-hidden border border-[#2A2E38] shrink-0 bg-surface">
+                  <div className="w-10 h-10 rounded-lg overflow-hidden border border-border-dark shrink-0 bg-surface">
                     <img src={panelImage} alt={t('stepLabel', { num: panelNum })} className="w-full h-full object-cover" />
                   </div>
                 )}
                 <div className="overflow-hidden">
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold text-accent uppercase tracking-wider">
+                    <span className="text-xs font-semibold text-accent uppercase tracking-wider">
                       {t(grounded ? 'groundedOnStep' : 'focusedOnStep', { num: panelNum })}
                     </span>
                     {grounded && sourceCitation?.url && (
@@ -386,7 +393,7 @@ export default function PanelTutorDrawer({
                         href={sourceCitation.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[10px] text-text-muted hover:text-accent underline flex items-center gap-1 transition-colors"
+                        className="text-xs text-text-muted hover:text-accent underline flex items-center gap-1 transition-colors"
                         title={sourceCitation.title || t('sourceLink')}
                       >
                         <span>[{t('sourceLink')} ↗]</span>
@@ -410,14 +417,14 @@ export default function PanelTutorDrawer({
                     key={msg.id}
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.25 }}
+                    transition={T.base}
                     className={`flex flex-col ${isAssistant ? 'items-start' : 'items-end'}`}
                   >
                     {/* Message Bubble */}
                     <div
                       className={`max-w-[90%] sm:max-w-[85%] rounded-2xl p-4 shadow-sm ${
                         isAssistant
-                          ? 'bg-[#15181F] border border-[#242832] text-text-primary'
+                          ? 'bg-surface border border-border-soft text-text-primary'
                           : 'bg-accent/15 border border-accent/40 text-text-primary'
                       }`}
                     >
@@ -425,15 +432,15 @@ export default function PanelTutorDrawer({
                       <div className="flex items-center gap-2 mb-2">
                         {isAssistant ? (
                           <>
-                            <span className="w-5 h-5 rounded-full bg-accent/20 text-accent flex items-center justify-center text-[10px] font-bold">
+                            <span className="w-5 h-5 rounded-full bg-accent/20 text-accent flex items-center justify-center text-xs font-bold">
                               ✨
                             </span>
-                            <span className="text-[11px] font-semibold text-accent tracking-wide">
+                            <span className="text-xs font-semibold text-accent tracking-wide">
                               {t('aiTutor')}
                             </span>
                           </>
                         ) : (
-                          <span className="text-[11px] font-semibold text-accent ms-auto">
+                          <span className="text-xs font-semibold text-accent ms-auto">
                             {t('you')}
                           </span>
                         )}
@@ -451,9 +458,9 @@ export default function PanelTutorDrawer({
                             key={fIdx}
                             onClick={() => handleSend(followup)}
                             disabled={isLoading}
-                            className="text-start text-xs px-2.5 py-1 rounded-full bg-[#181B22] hover:bg-accent/15 border border-[#2A2E38] hover:border-accent/40 text-text-muted hover:text-accent transition-all cursor-pointer shadow-sm flex items-center gap-1.5 group"
+                            className="text-start text-xs px-2.5 py-1 rounded-full bg-surface-raised hover:bg-accent/15 border border-border-dark hover:border-accent/40 text-text-muted hover:text-accent transition-all cursor-pointer shadow-sm flex items-center gap-1.5 group"
                           >
-                            <span className="text-[10px] text-accent group-hover:scale-110 transition-transform">💬</span>
+                            <span className="text-xs text-accent group-hover:scale-110 transition-transform">💬</span>
                             <span>{followup}</span>
                           </button>
                         ))}
@@ -468,9 +475,9 @@ export default function PanelTutorDrawer({
                 <motion.div
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 p-3.5 rounded-2xl bg-[#15181F] border border-[#242832] w-fit shadow-sm"
+                  className="flex items-center gap-2 p-3.5 rounded-2xl bg-surface border border-border-soft w-fit shadow-sm"
                 >
-                  <span className="w-5 h-5 rounded-full bg-accent/20 text-accent flex items-center justify-center text-[10px] font-bold">
+                  <span className="w-5 h-5 rounded-full bg-accent/20 text-accent flex items-center justify-center text-xs font-bold">
                     ✨
                   </span>
                   <div className="flex items-center gap-1.5 px-2">
@@ -507,17 +514,17 @@ export default function PanelTutorDrawer({
             </div>
 
             {/* ── Suggested Prompts Chips Bar ──────────────────────── */}
-            <div className="p-3 border-t border-[#20232A] bg-[#101217]/95">
-              <div className="text-[10px] uppercase font-semibold text-text-muted tracking-wider mb-2 px-1">
+            <div className="p-3 border-t border-border-soft bg-surface/95">
+              <div className="text-xs uppercase font-semibold text-text-muted tracking-wider mb-2 px-1">
                 {t('suggestedInquiries')}:
               </div>
-              <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+              <div className="flex flex-wrap gap-1.5 pb-1">
                 {DEFAULT_SUGGESTIONS.map((sug, sIdx) => (
                   <button
                     key={sIdx}
                     onClick={() => handleSend(t(sug.promptKey))}
                     disabled={isLoading}
-                    className="shrink-0 text-xs px-3 py-1.5 rounded-xl bg-[#181B24] hover:bg-accent/15 border border-[#2B303C] hover:border-accent/40 text-text-primary hover:text-accent font-medium transition-all cursor-pointer shadow-sm flex items-center gap-1.5 group disabled:opacity-50"
+                    className="text-xs px-3 py-1.5 rounded-xl bg-surface-raised hover:bg-accent/15 border border-border-dark hover:border-accent/40 text-text-primary hover:text-accent font-medium transition-all cursor-pointer shadow-sm flex items-center gap-1.5 group disabled:opacity-50"
                   >
                     <span aria-hidden="true">{sug.icon}</span>
                     <span>{t(sug.labelKey)}</span>
@@ -527,7 +534,7 @@ export default function PanelTutorDrawer({
             </div>
 
             {/* ── Bottom Input Bar ──────────────────────────────────── */}
-            <div className="p-3 sm:p-4 border-t border-[#20232A] bg-[#12151B]">
+            <div className="p-3 sm:p-4 border-t border-border-soft bg-surface">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -544,7 +551,7 @@ export default function PanelTutorDrawer({
                     placeholder={t('typeQuestionPlaceholder')}
                     aria-label={t('typeQuestionPlaceholder')}
                     disabled={isLoading}
-                    className="w-full pl-3.5 pr-4 py-3 rounded-xl bg-[#191D24] border border-[#2A2F3B] focus:border-accent/60 text-text-primary placeholder:text-text-muted/60 text-sm focus:outline-none transition-colors shadow-inner"
+                    className="w-full pl-3.5 pr-4 py-3 rounded-xl bg-surface-raised border border-border-dark focus:border-accent/60 text-text-primary placeholder:text-text-muted/60 text-sm focus:outline-none transition-colors shadow-inner"
                   />
                 </div>
 

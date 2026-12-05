@@ -2,6 +2,7 @@ import { useLanguage } from '../hooks/useLanguage';
 import { SUPPORTED_LANGUAGES } from '../config/languages';
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { T } from '../config/motion';
 
 /**
  * Finds the highest quality native browser voice for the given language code.
@@ -304,7 +305,7 @@ export default function AudioNarrationPlayer({
         layout
         className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all duration-300 shadow-md ${
           isSpeaking 
-            ? 'bg-[#15171A] border-accent/60 shadow-[0_0_20px_rgba(232,163,61,0.2)]' 
+            ? 'bg-surface border-accent/60 shadow-[0_0_20px_rgba(232,163,61,0.2)]' 
             : 'bg-surface border-border-dark hover:border-border-dark/80'
         }`}
       >
@@ -314,7 +315,7 @@ export default function AudioNarrationPlayer({
           className={`flex items-center justify-center w-7 h-7 rounded-full cursor-pointer transition-all ${
             isSpeaking && !isPaused
               ? 'bg-accent text-charcoal shadow-[0_0_10px_rgba(232,163,61,0.5)]'
-              : 'bg-[#262930] text-accent hover:bg-accent hover:text-charcoal'
+              : 'bg-border-dark text-accent hover:bg-accent hover:text-charcoal'
           }`}
           title={isSpeaking && !isPaused ? t('pauseNarration') : isSpeaking ? t('resumeNarration') : t('playNarration')}
           aria-label={isSpeaking && !isPaused ? t('pauseNarration') : isSpeaking ? t('resumeNarration') : t('playNarration')}
@@ -357,7 +358,7 @@ export default function AudioNarrationPlayer({
                       duration: 0.5 + barIndex * 0.15,
                       ease: "easeInOut",
                     }
-                  : { duration: 0.2 }
+                  : T.fast
               }
             />
           ))}
@@ -382,7 +383,7 @@ export default function AudioNarrationPlayer({
         <div className="relative border-l border-border-dark/60 pl-2 ml-0.5">
           <button
             onClick={() => setShowSpeedMenu((prev) => !prev)}
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold text-accent hover:bg-[#262930] cursor-pointer transition-colors"
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-semibold text-accent hover:bg-border-dark cursor-pointer transition-colors"
             title={t('speed')}
             aria-label={`${t('speed')}: ${playbackRate}x`}
             aria-haspopup="true"
@@ -406,9 +407,9 @@ export default function AudioNarrationPlayer({
                 initial={{ opacity: 0, scale: 0.95, y: 5 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 5 }}
-                className="absolute left-1/2 -translate-x-1/2 top-8 z-40 w-24 p-1.5 rounded-xl bg-[#15171A] border border-border-dark shadow-2xl backdrop-blur-md"
+                className="absolute left-1/2 -ml-12 bottom-full mb-3 z-40 w-24 p-1.5 rounded-xl bg-surface border border-border-dark shadow-2xl backdrop-blur-md"
               >
-                <div className="text-[9px] uppercase tracking-wider text-text-muted font-bold px-2 py-0.5 border-b border-border-dark/50 mb-1 text-center">
+                <div className="text-xs uppercase tracking-wider text-text-muted font-bold px-2 py-0.5 border-b border-border-dark/50 mb-1 text-center">
                   {t('speed')}
                 </div>
                 <div className="space-y-0.5">
@@ -422,7 +423,7 @@ export default function AudioNarrationPlayer({
                       className={`w-full text-center px-2 py-1 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
                         playbackRate === rate
                           ? 'bg-accent text-charcoal'
-                          : 'text-text-muted hover:bg-[#262930] hover:text-text-primary'
+                          : 'text-text-muted hover:bg-border-dark hover:text-text-primary'
                       }`}
                     >
                       {rate}x
@@ -437,7 +438,7 @@ export default function AudioNarrationPlayer({
         {/* Auto-Advance Story Reel Toggle */}
         <button
           onClick={() => setAutoAdvance((prev) => !prev)}
-          className={`flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
+          className={`flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
             autoAdvance 
               ? 'border-accent/40 bg-accent/10 text-accent' 
               : 'border-border-dark text-text-muted/60 hover:text-text-muted'

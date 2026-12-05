@@ -1,12 +1,13 @@
 import { API_ENDPOINTS } from '../config/api';
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { T } from '../config/motion';
 import { useLanguage } from '../hooks/useLanguage';
 
 const slideVariants = {
   initial: (dir) => ({ opacity: 0, x: dir > 0 ? 40 : -40 }),
-  animate: { opacity: 1, x: 0, transition: { duration: 0.4, ease: 'easeOut' } },
-  exit:    (dir) => ({ opacity: 0, x: dir > 0 ? -40 : 40, transition: { duration: 0.3, ease: 'easeIn' } }),
+  animate: { opacity: 1, x: 0, transition: T.base },
+  exit:    (dir) => ({ opacity: 0, x: dir > 0 ? -40 : 40, transition: T.exit }),
 };
 
 const QUIZ_UI_TEXT = {
@@ -379,7 +380,7 @@ export default function Quiz({
       <motion.div
         key="results"
         initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, ease: 'easeOut' }}
+        transition={T.slow}
         className="w-full max-w-2xl mx-auto flex flex-col items-center text-center gap-8 py-16"
       >
 
@@ -472,11 +473,11 @@ export default function Quiz({
     if (idx === selectedAnswer && idx !== currentQ.correct_index) {
       return 'border-red-400/60 bg-red-400/10 text-red-400';
     }
-    return 'border-border-dark/40 text-text-muted/40 opacity-40';
+    return 'border-border-dark/70 text-text-muted';
   };
 
   return (
-    <div className="w-full max-w-2xl mx-auto flex flex-col gap-10 py-4">
+    <div className="w-full max-w-2xl mx-auto flex flex-col gap-10 py-4 min-h-[min(760px,78vh)] justify-start">
 
       {/* Back link */}
       <button
@@ -513,10 +514,18 @@ export default function Quiz({
           className="flex flex-col gap-8"
         >
           {/* Progress Badge */}
-          <div className="flex items-center justify-between">
-            <p className="text-accent text-xs tracking-[0.2em] uppercase font-semibold">
+          <div className="flex flex-col gap-3">
+            <p className="text-accent text-sm font-semibold">
               {t.question} {currentIndex + 1} {t.of} {questions.length}
             </p>
+            <div className="h-1.5 w-full rounded-full bg-border-dark overflow-hidden" aria-hidden="true">
+              <motion.div
+                className="h-full rounded-full bg-accent"
+                initial={false}
+                animate={{ width: `${((currentIndex + (answered ? 1 : 0)) / questions.length) * 100}%` }}
+                transition={T.base}
+              />
+            </div>
           </div>
 
           {/* Question */}
@@ -531,7 +540,7 @@ export default function Quiz({
                 key={idx}
                 onClick={() => handleSelect(idx)}
                 disabled={answered || localTranslating}
-                className={`w-full flex items-center gap-4 text-start px-6 py-4 rounded-xl border bg-charcoal transition-all duration-200 text-sm font-inter ${getOptionStyle(idx)}`}
+                className={`w-full flex items-center gap-4 text-start px-6 py-4 rounded-xl border bg-charcoal transition-all duration-200 text-base font-inter ${getOptionStyle(idx)}`}
               >
                 {/* Option letter */}
                 <span className="shrink-0 w-6 h-6 rounded-full border border-current flex items-center justify-center text-xs font-semibold opacity-60">
@@ -561,8 +570,8 @@ export default function Quiz({
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.4 }}
-                className="text-text-muted text-sm font-light leading-relaxed border-l-2 border-border-dark pl-4"
+                transition={T.base}
+                className="text-text-primary/90 text-base leading-relaxed rounded-xl bg-surface border border-border-dark border-s-4 border-s-accent px-5 py-4"
               >
                 {currentQ.explanation}
               </motion.p>
@@ -578,7 +587,7 @@ export default function Quiz({
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.35 }}
+            transition={T.base}
           >
             <motion.button
               onClick={handleNext}

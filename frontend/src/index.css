@@ -4,12 +4,39 @@
 @theme {
   --color-charcoal: #0B0C0E;
   --color-surface: #15171A;
+  --color-surface-raised: #1C1F26;
+  --color-border-soft: #20232A;
   --color-border-dark: #262930;
   --color-text-primary: #F2F1ED;
   --color-text-muted: #8B8D93;
   --color-accent: #E8A33D;
   --font-fraunces: 'Fraunces', serif;
   --font-inter: 'Inter', sans-serif;
+
+  /* Depth: card sits on the page, raised floats above cards, glow marks the active thing */
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px rgb(0 0 0 / 0.25);
+  --shadow-raised: 0 8px 24px rgb(0 0 0 / 0.4), 0 2px 6px rgb(0 0 0 / 0.3);
+  --shadow-glow: 0 0 32px rgb(232 163 61 / 0.18);
+
+  /* Motion (mirrors src/config/motion.js for CSS transitions) */
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-soft: cubic-bezier(0.55, 0, 1, 0.45);
+}
+
+/* ── Base ── */
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    background: var(--color-charcoal);
+    color: var(--color-text-primary);
+    font-family: var(--font-inter);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  ::selection { background: rgb(232 163 61 / 0.35); color: var(--color-text-primary); }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  /* Default transition for anything that uses Tailwind's transition-* classes */
+  * { transition-timing-function: var(--ease-out-soft); }
 }
 
 /* ── Home and loading screens: ambient glow, prompt border, progress ── */
@@ -98,12 +125,35 @@
   50% { opacity: 0; }
 }
 
+
+/* ── Reader ── */
+
+/* The back of a comic page while it turns: off-white paper with faint print dots */
+.comic-paper {
+  background-color: #EDE6D6;
+  background-image: radial-gradient(rgb(60 50 30 / 0.10) 1px, transparent 1.2px);
+  background-size: 7px 7px;
+}
+
+/* Narration progress line on top of the caption card */
+.narration-sweep {
+  background: linear-gradient(90deg, transparent, var(--color-accent) 40%, var(--color-accent) 60%, transparent);
+  background-size: 50% 100%;
+  background-repeat: no-repeat;
+  animation: narration-sweep 1.8s var(--ease-out-soft) infinite;
+}
+@keyframes narration-sweep {
+  from { background-position: -100% 0; }
+  to   { background-position: 200% 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ambient-blob,
   .prompt-glow,
   .shimmer,
   .loading-dots::after,
-  .type-caret {
+  .type-caret,
+  .narration-sweep {
     animation: none;
   }
 }
