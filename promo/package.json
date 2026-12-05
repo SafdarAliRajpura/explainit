@@ -1,0 +1,20 @@
+{
+  "name": "explainit-promo",
+  "private": true,
+  "version": "1.0.0",
+  "description": "ExplainIT promo video, built with Remotion",
+  "scripts": {
+    "dev": "remotion studio src/index.js",
+    "render": "npm run render:landscape && npm run render:vertical && npm run loudness",
+    "render:landscape": "remotion render src/index.js Promo out/explainit-promo.mp4 --concurrency=1",
+    "render:vertical": "remotion render src/index.js PromoVertical out/explainit-promo-vertical.mp4 --concurrency=1",
+    "loudness": "node scripts/loudness.cjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.548",
+    "@remotion/google-fonts": "^4.0.548",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.548"
+  }
+}
