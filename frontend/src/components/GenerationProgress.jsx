@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { T } from '../config/motion';
 import { useLanguage } from '../hooks/useLanguage';
 
 const VERIFIED = new Set(['local_document', 'wikipedia']);
@@ -32,7 +33,7 @@ function StepIcon({ state, reduceMotion }) {
       <motion.span
         initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
-        transition={{ type: 'spring', stiffness: 500, damping: 22 }}
+        transition={T.pop}
         className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-400/40"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-3.5 w-3.5" aria-hidden="true">
@@ -42,7 +43,7 @@ function StepIcon({ state, reduceMotion }) {
             strokeLinejoin="round"
             initial={reduceMotion ? false : { pathLength: 0 }}
             animate={{ pathLength: 1 }}
-            transition={{ duration: 0.35, delay: 0.1 }}
+            transition={{ ...T.base, delay: 0.1 }}
           />
         </svg>
       </motion.span>
@@ -117,7 +118,7 @@ export default function GenerationProgress({ progress, topic, onOpenTour }) {
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -12 }}
-      transition={{ duration: 0.5, ease: 'easeOut' }}
+      transition={T.slow}
       className="w-full max-w-lg"
     >
       <div className="relative overflow-hidden rounded-2xl border border-border-dark bg-surface/80 backdrop-blur-md shadow-2xl">
@@ -126,7 +127,7 @@ export default function GenerationProgress({ progress, topic, onOpenTour }) {
         {/* Header: what is being made, and for how long */}
         <div className="flex items-start justify-between gap-4 border-b border-border-dark px-6 py-5">
           <div className="min-w-0">
-            <p className="text-[11px] uppercase tracking-[0.2em] text-accent font-semibold">{t('progressHeading')}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-accent font-semibold">{t('progressHeading')}</p>
             <p className="mt-1 truncate font-fraunces text-xl text-text-primary">{topic}</p>
           </div>
           <span className="shrink-0 rounded-md border border-border-dark bg-charcoal px-2 py-1 font-mono text-xs tabular-nums text-text-muted" aria-hidden="true">
@@ -156,7 +157,7 @@ export default function GenerationProgress({ progress, topic, onOpenTour }) {
                     initial={reduceMotion ? false : { opacity: 0, y: 6, filter: 'blur(3px)' }}
                     animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
                     exit={reduceMotion ? undefined : { opacity: 0, y: -6, filter: 'blur(3px)' }}
-                    transition={{ duration: 0.3 }}
+                    transition={T.base}
                     className={`text-sm md:text-base ${
                       step.state === 'pending' ? 'text-text-muted/60' : step.state === 'warn' ? 'text-accent' : 'text-text-primary'
                     }`}
@@ -196,7 +197,7 @@ export default function GenerationProgress({ progress, topic, onOpenTour }) {
           onClick={onOpenTour}
           initial={reduceMotion ? false : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.2, duration: 0.4 }}
+          transition={{ ...T.base, delay: 1.2 }}
           className="group mt-4 flex w-full items-center gap-4 rounded-2xl border border-border-dark bg-surface/60 hover:bg-surface hover:border-accent/50 p-2 pe-4 text-start transition-colors cursor-pointer"
         >
           <span className="relative h-12 w-20 shrink-0 overflow-hidden rounded-lg border border-border-dark">

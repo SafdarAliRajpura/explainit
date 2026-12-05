@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
+import { T } from '../config/motion';
 import { useLanguage } from '../hooks/useLanguage';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 
@@ -59,7 +60,7 @@ export default function TourVideoModal({ onClose }) {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.25 }}
+      transition={T.base}
     >
       <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
 
@@ -72,7 +73,7 @@ export default function TourVideoModal({ onClose }) {
         initial={{ opacity: 0, scale: 0.96, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 16 }}
-        transition={{ duration: 0.3, ease: 'easeOut' }}
+        transition={T.base}
         className={`relative flex flex-col gap-3 focus:outline-none ${vertical ? '' : 'w-full max-w-5xl'}`}
         // The vertical video fits the screen's height and width, whichever runs out first
         style={vertical ? { width: 'min(100%, calc((92vh - 4.5rem) * 9 / 16))' } : undefined}

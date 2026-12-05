@@ -3,6 +3,7 @@ import LanguageSwitcher from './LanguageSwitcher';
 import { useState, useEffect, useRef } from 'react';
 
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { T } from '../config/motion';
 
 import ComicReader from './ComicReader';
 import GenerationProgress from './GenerationProgress';
@@ -327,7 +328,7 @@ export default function Hero() {
 
       y: 0,
 
-      transition: { duration: 0.6, ease: "easeOut" },
+      transition: T.slow,
 
     },
 
@@ -441,7 +442,7 @@ export default function Hero() {
         <div className="flex flex-col items-center gap-2 -mt-4">
           <div className="flex items-center gap-1.5 text-xs text-text-muted">
             <span className="text-accent text-xs">✨</span>
-            <span className="text-[11px] uppercase tracking-wider font-semibold text-text-muted/80">
+            <span className="text-xs uppercase tracking-wider font-semibold text-text-muted/80">
               {t('trending')}:
             </span>
           </div>
@@ -451,7 +452,7 @@ export default function Hero() {
                 key={item.label}
                 type="button"
                 onClick={() => handleSelectTrending(item.label)}
-                className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface/80 hover:bg-[#1C2028] border border-border-dark hover:border-accent/60 text-xs text-text-muted hover:text-text-primary transition-all cursor-pointer shadow-sm hover:shadow-[0_0_12px_rgba(232,163,61,0.15)] active:scale-95"
+                className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface/80 hover:bg-surface-raised border border-border-dark hover:border-accent/60 text-xs text-text-muted hover:text-text-primary transition-all cursor-pointer shadow-sm hover:shadow-[0_0_12px_rgba(232,163,61,0.15)] active:scale-95"
               >
                 <span>{item.icon}</span>
                 <span className="font-medium group-hover:text-accent transition-colors">{item.label}</span>
@@ -608,7 +609,7 @@ export default function Hero() {
 
       exit={{ opacity: 0, scale: 0.95, y: -20 }}
 
-      transition={{ duration: 0.4, ease: "easeOut" }}
+      transition={T.base}
 
       className="w-full max-w-2xl relative"
 
@@ -789,7 +790,7 @@ export default function Hero() {
 
       {/* Main Content */}
 
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 pb-24">
+      <main className="relative flex-1 flex flex-col items-center justify-center px-4 pb-24">
 
         <AnimatePresence mode="wait">
 
