@@ -342,6 +342,13 @@ export default function Quiz({
         <p className="font-fraunces text-xl text-text-primary tracking-wide">
           {t.preparingQuiz}
         </p>
+        {/* Leaving cancels the request (the effect's cleanup aborts it) */}
+        <button
+          onClick={onBackToComic}
+          className="text-sm text-text-muted hover:text-text-primary underline transition-colors cursor-pointer"
+        >
+          ← {t.backToComic}
+        </button>
       </div>
     );
   }

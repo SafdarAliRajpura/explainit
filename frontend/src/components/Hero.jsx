@@ -6,6 +6,7 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 
 import ComicReader from './ComicReader';
 import GenerationProgress from './GenerationProgress';
+import TourVideoModal from './TourVideoModal';
 import { INITIAL_PROGRESS, applyProgressEvent } from '../config/generationProgress';
 import { API_ENDPOINTS, readErrorDetail } from '../config/api';
 
@@ -77,6 +78,7 @@ export default function Hero() {
   const { t, activeLang } = useLanguage();
   const reduceMotion = useReducedMotion();
   const [inputFocused, setInputFocused] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
 
   const [topic, setTopic] = useState('');
 
@@ -458,6 +460,26 @@ export default function Hero() {
           </div>
         </div>
 
+        {/* Product tour */}
+        <button
+          type="button"
+          onClick={() => setTourOpen(true)}
+          className="group mx-auto flex items-center gap-4 rounded-2xl border border-border-dark bg-surface/70 hover:bg-surface hover:border-accent/50 p-2 pe-5 text-start transition-all cursor-pointer hover:shadow-[0_0_24px_rgba(232,163,61,0.15)]"
+        >
+          <span className="relative h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-border-dark">
+            <img src="/tour/poster.jpg" alt="" className="h-full w-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />
+            <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-charcoal shadow-[0_0_14px_rgba(232,163,61,0.7)] group-hover:scale-110 transition-transform">
+                <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5 ms-0.5 rtl:-scale-x-100" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
+              </span>
+            </span>
+          </span>
+          <span>
+            <span className="block text-sm font-medium text-text-primary group-hover:text-accent transition-colors">{t('tourButton')}</span>
+            <span className="block text-xs text-text-muted">{t('tourButtonSub')}</span>
+          </span>
+        </button>
+
 {/* Upload Section */}
 
         <div className="flex flex-col items-center gap-4 border-t border-border-dark pt-6 w-full relative">
@@ -568,7 +590,7 @@ export default function Hero() {
 
   // 2. LOADING STATE: real progress streamed from the backend
 
-  const renderLoading = () => <GenerationProgress key="loading" progress={progress} topic={topic.trim()} />;
+  const renderLoading = () => <GenerationProgress key="loading" progress={progress} topic={topic.trim()} onOpenTour={() => setTourOpen(true)} />;
 
 
 
@@ -755,7 +777,7 @@ export default function Hero() {
 
       {/* Top Bar */}
 
-      <header className="relative z-10 w-full max-w-7xl mx-auto px-4 py-8 flex justify-between items-center">
+      <header className="relative z-20 w-full max-w-7xl mx-auto px-4 py-8 flex justify-between items-center">
 
         <h1 className="font-fraunces text-2xl font-medium tracking-wide">ExplainIT</h1>
 
@@ -784,6 +806,10 @@ export default function Hero() {
         </AnimatePresence>
 
       </main>
+
+      <AnimatePresence>
+        {tourOpen && <TourVideoModal onClose={() => setTourOpen(false)} />}
+      </AnimatePresence>
 
     </div>
 

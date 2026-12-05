@@ -75,7 +75,7 @@ function StepIcon({ state, reduceMotion }) {
   );
 }
 
-export default function GenerationProgress({ progress, topic }) {
+export default function GenerationProgress({ progress, topic, onOpenTour }) {
   const { t } = useLanguage();
   const reduceMotion = useReducedMotion();
   const seconds = useElapsedSeconds();
@@ -188,6 +188,26 @@ export default function GenerationProgress({ progress, topic }) {
           ))}
         </ol>
       </div>
+
+      {/* Something to watch during the wait */}
+      {onOpenTour && (
+        <motion.button
+          type="button"
+          onClick={onOpenTour}
+          initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 1.2, duration: 0.4 }}
+          className="group mt-4 flex w-full items-center gap-4 rounded-2xl border border-border-dark bg-surface/60 hover:bg-surface hover:border-accent/50 p-2 pe-4 text-start transition-colors cursor-pointer"
+        >
+          <span className="relative h-12 w-20 shrink-0 overflow-hidden rounded-lg border border-border-dark">
+            <img src="/tour/poster.jpg" alt="" className="h-full w-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />
+            <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+              <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5 text-accent rtl:-scale-x-100" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
+            </span>
+          </span>
+          <span className="text-sm text-text-muted group-hover:text-text-primary transition-colors">{t('tourWhileWaiting')}</span>
+        </motion.button>
+      )}
 
       {/* One polite announcement per step change, for screen readers */}
       <p className="sr-only" role="status" aria-live="polite">

@@ -40,6 +40,7 @@
 ### 🛰️ Live Progress While It Works
 - **A Real Checklist:** While an explainer is made, a checklist shows what the backend is actually doing (looking in your notes, searching Wikipedia, writing the script, drawing the panels with an "n of 3 ready" count), streamed from `/generate-stream`. Nothing is ticked off on a timer.
 - **Honest About Sources:** The source step turns green only for your notes or Wikipedia. An AI-written summary gets an amber "!" instead.
+- **30-Second Product Tour:** A "Watch the 30-second tour" button on the home screen, and a "While you wait" card on the loading screen, open the promo video in a pop-up player. Captions follow the language switcher in all 10 languages (built in the browser from the UI translations); phones get the vertical cut. Nothing plays by itself.
 - **Inviting Home Screen:** A prompt box with a light travelling round its border, example topics that type themselves in (English UI), and slow glowing background shapes. All of it stops when "reduce motion" is on.
 
 ### 3. 💬 "Ask the Panel" — Interactive AI Tutor Drawer

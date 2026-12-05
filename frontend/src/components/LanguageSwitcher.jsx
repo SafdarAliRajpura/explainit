@@ -17,6 +17,7 @@ export default function LanguageSwitcher({
 
   const [showMenu, setShowMenu] = useState(false);
   const containerRef = useRef(null);
+  const triggerRef = useRef(null);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -29,6 +30,19 @@ export default function LanguageSwitcher({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
+  // Escape closes the open menu and puts focus back on the button
+  useEffect(() => {
+    if (!showMenu) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setShowMenu(false);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [showMenu]);
+
   const handleSelect = (lang) => {
     setShowMenu(false);
     if (onSelectLanguage) {
@@ -40,6 +54,7 @@ export default function LanguageSwitcher({
     <div ref={containerRef} className={`relative inline-flex items-center ${className}`}>
       {/* Capsule Trigger Button */}
       <button
+        ref={triggerRef}
         onClick={() => setShowMenu((prev) => !prev)}
         disabled={isTranslating}
         className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all duration-300 shadow-sm cursor-pointer ${
