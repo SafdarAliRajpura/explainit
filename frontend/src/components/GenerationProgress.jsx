@@ -1,7 +1,63 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, lazy, Suspense, Component } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { T } from '../config/motion';
 import { useLanguage } from '../hooks/useLanguage';
+import { canUse3D, forced3D } from './loading3d/capability';
+import LoadingPanels2D from './loading3d/LoadingPanels2D';
+
+// three.js only downloads when the 3D scene is actually shown
+const LoadingScene = lazy(() => import('./loading3d/LoadingScene'));
+
+// If WebGL fails to start, fall back to the 2D version instead of breaking the screen
+class SceneBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error) {
+    console.warn('3D loading scene unavailable, using 2D:', error?.message);
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+function LoadingVisual({ progress, finishing }) {
+  const [use3D, setUse3D] = useState(canUse3D);
+  const flat = <LoadingPanels2D progress={progress} finishing={finishing} />;
+  return (
+    <div className="relative w-full max-w-xl mx-auto aspect-[4/3]">
+      {/* Soft light behind the panels (a gradient, not a blur: cheaper on weak GPUs) */}
+      <div
+        className="absolute inset-0 rounded-[40%]"
+        style={{ background: 'radial-gradient(closest-side, rgba(232,163,61,0.16), transparent)' }}
+        aria-hidden="true"
+      />
+      {use3D ? (
+        <SceneBoundary fallback={flat}>
+          <Suspense fallback={flat}>
+            <motion.div className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={T.slow}>
+              <LoadingScene
+                progress={progress}
+                finishing={finishing}
+                onSlow={() => setUse3D(false)}
+                watchFrameRate={!forced3D()}
+              />
+            </motion.div>
+          </Suspense>
+        </SceneBoundary>
+      ) : (
+        flat
+      )}
+    </div>
+  );
+}
 
 const VERIFIED = new Set(['local_document', 'wikipedia']);
 
@@ -76,7 +132,7 @@ function StepIcon({ state, reduceMotion }) {
   );
 }
 
-export default function GenerationProgress({ progress, topic, onOpenTour }) {
+export default function GenerationProgress({ progress, topic, onOpenTour, finishing = false }) {
   const { t } = useLanguage();
   const reduceMotion = useReducedMotion();
   const seconds = useElapsedSeconds();
@@ -119,8 +175,11 @@ export default function GenerationProgress({ progress, topic, onOpenTour }) {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -12 }}
       transition={T.slow}
-      className="w-full max-w-lg"
+      className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-12 items-center"
     >
+      <LoadingVisual progress={progress} finishing={finishing} />
+
+      <div className="w-full max-w-lg mx-auto lg:mx-0">
       <div className="relative overflow-hidden rounded-2xl border border-border-dark bg-surface/80 backdrop-blur-md shadow-2xl">
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-px bg-gradient-to-r from-transparent via-accent/60 to-transparent" />
 
@@ -209,6 +268,8 @@ export default function GenerationProgress({ progress, topic, onOpenTour }) {
           <span className="text-sm text-text-muted group-hover:text-text-primary transition-colors">{t('tourWhileWaiting')}</span>
         </motion.button>
       )}
+
+      </div>
 
       {/* One polite announcement per step change, for screen readers */}
       <p className="sr-only" role="status" aria-live="polite">

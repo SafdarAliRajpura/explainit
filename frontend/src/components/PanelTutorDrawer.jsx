@@ -125,6 +125,22 @@ function renderInlineFormatting(rawText) {
   });
 }
 
+// The tutor's face: a small comic speech bubble
+function TutorAvatar({ small = false }) {
+  return (
+    <span
+      className={`${small ? 'w-5 h-5' : 'w-9 h-9'} shrink-0 rounded-full bg-[#FFD84D] border-2 border-[#1B1B1F] flex items-center justify-center text-[#1B1B1F]`}
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 24 24" className={small ? 'w-3 h-3' : 'w-5 h-5'} fill="currentColor">
+        <circle cx="8.5" cy="11" r="1.6" />
+        <circle cx="15.5" cy="11" r="1.6" />
+        <path d="M8.5 15.2c1.9 1.6 5.1 1.6 7 0" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
 const DEFAULT_SUGGESTIONS = [
   { labelKey: 'sugSimpler', icon: '💡', promptKey: 'sugSimplerPrompt' },
   { labelKey: 'sugExample', icon: '🌍', promptKey: 'sugExamplePrompt' },
@@ -327,84 +343,72 @@ export default function PanelTutorDrawer({
             className="relative z-10 w-full sm:w-[480px] md:w-[540px] max-w-full h-full bg-charcoal border-s border-border-dark shadow-2xl flex flex-col justify-between overflow-hidden outline-none"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* ── Top Header ────────────────────────────────────────── */}
-            <div className="p-4 sm:p-5 border-b border-border-soft bg-surface/80 backdrop-blur-md flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-accent/15 border border-accent/30 flex items-center justify-center text-accent shadow-sm">
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5" aria-hidden="true">
-                    <path fillRule="evenodd" d="M4.804 21.644A6.707 6.707 0 006 21.75a6.721 6.721 0 003.583-1.029c.774.182 1.584.279 2.417.279 5.322 0 9.75-3.97 9.75-9 0-5.03-4.428-9-9.75-9s-9.75 3.97-9.75 9c0 2.409 1.025 4.587 2.674 6.192.232.226.277.428.254.543a3.73 3.73 0 01-.814 1.686.75.75 0 00.44 1.223zM8.25 10.875a1.125 1.125 0 100 2.25 1.125 1.125 0 000-2.25zm4.875-1.125a1.125 1.125 0 100 2.25 1.125 1.125 0 000-2.25zm3.75 1.125a1.125 1.125 0 100 2.25 1.125 1.125 0 000-2.25z" clipRule="evenodd" />
-                  </svg>
+            {/* ── Header: the panel being discussed ───────────────── */}
+            <div className="shrink-0 border-b border-border-soft bg-surface/90 backdrop-blur-md p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <TutorAvatar />
+                  <h3 id={titleId} className="font-semibold text-text-primary text-base truncate">{t('interactiveStepTutor')}</h3>
                 </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <h3 id={titleId} className="font-semibold text-text-primary text-base">{t('interactiveStepTutor')}</h3>
-                    <span className="shrink-0 whitespace-nowrap text-xs uppercase tracking-wider px-2 py-0.5 rounded-full bg-accent/20 text-accent font-bold border border-accent/40">
-                      {t('panelOf', { current: panelNum, total: totalPanels })}
-                    </span>
-                  </div>
-                  <p className="text-xs text-text-muted truncate max-w-[260px] sm:max-w-[320px]">
-                    {topic}
-                  </p>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    onClick={handleClearHistory}
+                    title={t('clearChatHistory')}
+                    aria-label={t('clearChatHistory')}
+                    className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                    </svg>
+                  </button>
+                  <button
+                    onClick={onClose}
+                    className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
+                    title={t('close')}
+                    aria-label={t('close')}
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                {/* Reset Chat for this panel */}
-                <button
-                  onClick={handleClearHistory}
-                  title={t('clearChatHistory')}
-                  aria-label={t('clearChatHistory')}
-                  className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
-                  </svg>
-                </button>
-
-                {/* Close Drawer Button */}
-                <button
-                  onClick={onClose}
-                  className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
-                  title={t('close')}
-                  aria-label={t('close')}
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-
-            {/* ── Pinned Panel Reference Preview ─────────────────────── */}
-            <div className="px-4 sm:px-5 py-2.5 bg-surface border-b border-border-soft flex items-center justify-between text-xs">
-              <div className="flex items-center gap-3 overflow-hidden">
+              <motion.div
+                key={panelNum}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={T.base}
+                className="flex items-center gap-3 rounded-2xl bg-charcoal/70 border border-border-soft p-2.5 pe-4"
+              >
                 {panelImage && (
-                  <div className="w-10 h-10 rounded-lg overflow-hidden border border-border-dark shrink-0 bg-surface">
+                  <div className="w-14 h-14 rounded-xl overflow-hidden border-2 border-[#1B1B1F] shrink-0 bg-surface -rotate-2 shadow-card">
                     <img src={panelImage} alt={t('stepLabel', { num: panelNum })} className="w-full h-full object-cover" />
                   </div>
                 )}
-                <div className="overflow-hidden">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-accent uppercase tracking-wider">
-                      {t(grounded ? 'groundedOnStep' : 'focusedOnStep', { num: panelNum })}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="shrink-0 whitespace-nowrap text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-accent/20 text-accent border border-accent/40">
+                      {t('panelOf', { current: panelNum, total: totalPanels })}
                     </span>
                     {grounded && sourceCitation?.url && (
                       <a
                         href={sourceCitation.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-xs text-text-muted hover:text-accent underline flex items-center gap-1 transition-colors"
+                        className="text-xs text-text-muted hover:text-accent underline transition-colors"
                         title={sourceCitation.title || t('sourceLink')}
                       >
-                        <span>[{t('sourceLink')} ↗]</span>
+                        {t('sourceLink')} ↗
                       </a>
                     )}
                   </div>
-                  <div className="text-text-primary/90 font-fraunces text-xs truncate max-w-[320px] sm:max-w-[380px]">
-                    "{panelCaption}"
-                  </div>
+                  <p className="mt-1 text-text-primary/90 font-fraunces text-sm leading-snug line-clamp-2">
+                    {panelCaption}
+                  </p>
+                  <p className="text-xs text-text-muted truncate">{topic}</p>
                 </div>
-              </div>
+              </motion.div>
             </div>
 
             {/* ── Chat Messages Container ───────────────────────────── */}
@@ -424,17 +428,15 @@ export default function PanelTutorDrawer({
                     <div
                       className={`max-w-[90%] sm:max-w-[85%] rounded-2xl p-4 shadow-sm ${
                         isAssistant
-                          ? 'bg-surface border border-border-soft text-text-primary'
-                          : 'bg-accent/15 border border-accent/40 text-text-primary'
+                          ? 'rounded-ss-md bg-surface border border-border-soft text-text-primary'
+                          : 'rounded-se-md bg-accent/15 border border-accent/40 text-text-primary'
                       }`}
                     >
                       {/* Avatar & Label Header */}
                       <div className="flex items-center gap-2 mb-2">
                         {isAssistant ? (
                           <>
-                            <span className="w-5 h-5 rounded-full bg-accent/20 text-accent flex items-center justify-center text-xs font-bold">
-                              ✨
-                            </span>
+                            <TutorAvatar small />
                             <span className="text-xs font-semibold text-accent tracking-wide">
                               {t('aiTutor')}
                             </span>
@@ -460,7 +462,7 @@ export default function PanelTutorDrawer({
                             disabled={isLoading}
                             className="text-start text-xs px-2.5 py-1 rounded-full bg-surface-raised hover:bg-accent/15 border border-border-dark hover:border-accent/40 text-text-muted hover:text-accent transition-all cursor-pointer shadow-sm flex items-center gap-1.5 group"
                           >
-                            <span className="text-xs text-accent group-hover:scale-110 transition-transform">💬</span>
+                            <svg viewBox="0 0 20 20" fill="currentColor" className="w-3 h-3 text-accent shrink-0 rtl:-scale-x-100" aria-hidden="true"><path d="M3.5 10a.75.75 0 01.75-.75h9.69l-3.22-3.22a.75.75 0 111.06-1.06l4.5 4.5a.75.75 0 010 1.06l-4.5 4.5a.75.75 0 11-1.06-1.06l3.22-3.22H4.25A.75.75 0 013.5 10z" /></svg>
                             <span>{followup}</span>
                           </button>
                         ))}
@@ -475,11 +477,10 @@ export default function PanelTutorDrawer({
                 <motion.div
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 p-3.5 rounded-2xl bg-surface border border-border-soft w-fit shadow-sm"
+                  role="status"
+                  className="flex items-center gap-2 p-3.5 rounded-2xl rounded-ss-md bg-surface border border-border-soft w-fit shadow-sm"
                 >
-                  <span className="w-5 h-5 rounded-full bg-accent/20 text-accent flex items-center justify-center text-xs font-bold">
-                    ✨
-                  </span>
+                  <TutorAvatar small />
                   <div className="flex items-center gap-1.5 px-2">
                     <span className="w-1.5 h-1.5 rounded-full bg-accent animate-bounce" style={{ animationDelay: '0ms' }} />
                     <span className="w-1.5 h-1.5 rounded-full bg-accent animate-bounce" style={{ animationDelay: '150ms' }} />
@@ -499,7 +500,7 @@ export default function PanelTutorDrawer({
                 >
                   <span className="font-semibold text-red-300">⚠️ {t('tutorError')}</span>
                   {activeError.detail && (
-                    <span className="text-text-muted break-words">{activeError.detail}</span>
+                    <span dir="auto" className="text-text-muted break-words">{activeError.detail}</span>
                   )}
                   <button
                     onClick={() => handleSend(null, activeError)}
@@ -513,18 +514,18 @@ export default function PanelTutorDrawer({
               <div ref={messagesEndRef} />
             </div>
 
-            {/* ── Suggested Prompts Chips Bar ──────────────────────── */}
-            <div className="p-3 border-t border-border-soft bg-surface/95">
-              <div className="text-xs uppercase font-semibold text-text-muted tracking-wider mb-2 px-1">
-                {t('suggestedInquiries')}:
-              </div>
-              <div className="flex flex-wrap gap-1.5 pb-1">
+            {/* ── Quick questions: one row that scrolls sideways ───── */}
+            <div className="border-t border-border-soft bg-surface/95 pt-3">
+              <p className="text-xs uppercase font-semibold text-text-muted tracking-wider mb-2 px-4 sm:px-5">
+                {t('suggestedInquiries')}
+              </p>
+              <div className="flex gap-2 overflow-x-auto px-4 sm:px-5 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {DEFAULT_SUGGESTIONS.map((sug, sIdx) => (
                   <button
                     key={sIdx}
                     onClick={() => handleSend(t(sug.promptKey))}
                     disabled={isLoading}
-                    className="text-xs px-3 py-1.5 rounded-xl bg-surface-raised hover:bg-accent/15 border border-border-dark hover:border-accent/40 text-text-primary hover:text-accent font-medium transition-all cursor-pointer shadow-sm flex items-center gap-1.5 group disabled:opacity-50"
+                    className="shrink-0 whitespace-nowrap text-xs px-3 py-2 rounded-xl bg-surface-raised hover:bg-accent/15 border border-border-dark hover:border-accent/40 text-text-primary hover:text-accent font-medium transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <span aria-hidden="true">{sug.icon}</span>
                     <span>{t(sug.labelKey)}</span>
@@ -540,32 +541,42 @@ export default function PanelTutorDrawer({
                   e.preventDefault();
                   handleSend();
                 }}
-                className="flex items-center gap-2"
+                className="flex items-end gap-2"
               >
-                <div className="relative flex-1">
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    placeholder={t('typeQuestionPlaceholder')}
-                    aria-label={t('typeQuestionPlaceholder')}
-                    disabled={isLoading}
-                    className="w-full pl-3.5 pr-4 py-3 rounded-xl bg-surface-raised border border-border-dark focus:border-accent/60 text-text-primary placeholder:text-text-muted/60 text-sm focus:outline-none transition-colors shadow-inner"
-                  />
-                </div>
+                <textarea
+                  ref={inputRef}
+                  rows={1}
+                  value={input}
+                  onChange={(e) => {
+                    setInput(e.target.value);
+                    e.target.style.height = 'auto';
+                    e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      handleSend();
+                    }
+                  }}
+                  placeholder={t('typeQuestionPlaceholder')}
+                  aria-label={t('typeQuestionPlaceholder')}
+                  disabled={isLoading}
+                  className="flex-1 resize-none ps-4 pe-4 py-3 rounded-2xl bg-surface-raised border border-border-dark focus:border-accent/60 text-text-primary placeholder:text-text-muted/60 text-sm leading-relaxed focus:outline-none transition-colors max-h-36"
+                />
 
-                <button
+                <motion.button
                   type="submit"
                   disabled={!input.trim() || isLoading}
-                  className="h-11 px-4 rounded-xl bg-accent hover:bg-accent/90 disabled:opacity-40 disabled:cursor-not-allowed text-charcoal font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow-sm shrink-0"
+                  whileTap={{ scale: 0.92 }}
+                  className="h-11 w-11 sm:w-auto sm:px-4 rounded-2xl bg-accent disabled:opacity-40 disabled:cursor-not-allowed text-charcoal font-semibold text-sm flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shrink-0"
                   title={t('sendQuestion')}
+                  aria-label={t('send')}
                 >
-                  <span>{t('send')}</span>
+                  <span className="hidden sm:inline">{t('send')}</span>
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 rtl:-scale-x-100" aria-hidden="true">
                     <path d="M3.105 2.289a.75.75 0 00-.826.95l1.414 4.925A1.5 1.5 0 005.135 9.25h6.115a.75.75 0 010 1.5H5.135a1.5 1.5 0 00-1.442 1.086l-1.414 4.926a.75.75 0 00.826.95 28.896 28.896 0 0015.293-7.154.75.75 0 000-1.115A28.897 28.897 0 003.105 2.289z" />
                   </svg>
-                </button>
+                </motion.button>
               </form>
             </div>
           </motion.div>
