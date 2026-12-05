@@ -2,26 +2,12 @@ import { useLanguage } from '../hooks/useLanguage';
 import LanguageSwitcher from './LanguageSwitcher';
 import { useState, useEffect, useRef } from 'react';
 
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 
 import ComicReader from './ComicReader';
+import GenerationProgress from './GenerationProgress';
+import { INITIAL_PROGRESS, applyProgressEvent } from '../config/generationProgress';
 import { API_ENDPOINTS, readErrorDetail } from '../config/api';
-
-
-
-const LOADING_MESSAGES = [
-
-  { key: 'loadingRetrieving' },
-
-  { key: 'loadingScript' },
-
-  { key: 'loadingIllustrating', params: { current: 1, total: 3 } },
-
-  { key: 'loadingIllustrating', params: { current: 2, total: 3 } },
-
-  { key: 'loadingIllustrating', params: { current: 3, total: 3 } }
-
-];
 
 const GENERATE_TIMEOUT_MS = 150000; // script + three illustrated panels; drawing can take up to ~80s
 
@@ -39,8 +25,58 @@ const TRENDING_TOPICS = [
   { label: 'Nuclear Fusion Energy', icon: '⚡' },
 ];
 
+// Types example topics into the empty prompt box, one letter at a time.
+function useTypewriter(words, enabled) {
+  const [text, setText] = useState('');
+
+  useEffect(() => {
+    if (!enabled || words.length === 0) return;
+    let word = 0;
+    let length = 0;
+    let deleting = false;
+    let timer;
+    const tick = () => {
+      const current = words[word];
+      length += deleting ? -1 : 1;
+      setText(current.slice(0, length));
+      let delay = deleting ? 35 : 70;
+      if (!deleting && length === current.length) {
+        deleting = true;
+        delay = 1600;
+      } else if (deleting && length === 0) {
+        deleting = false;
+        word = (word + 1) % words.length;
+        delay = 400;
+      }
+      timer = setTimeout(tick, delay);
+    };
+    timer = setTimeout(tick, 600);
+    return () => {
+      clearTimeout(timer);
+      setText('');
+    };
+  }, [words, enabled]);
+
+  return enabled ? text : '';
+}
+
+const TYPEWRITER_TOPICS = TRENDING_TOPICS.map((item) => item.label);
+
+function AmbientBackground() {
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+      <div className="absolute inset-0 ambient-grid" />
+      <div className="ambient-blob left-[10%] top-[8%] h-[38vw] w-[38vw] max-h-[520px] max-w-[520px] bg-accent/20" />
+      <div className="ambient-blob right-[6%] top-[30%] h-[30vw] w-[30vw] max-h-[420px] max-w-[420px] bg-rose-500/10" />
+      <div className="ambient-blob left-[35%] bottom-[-10%] h-[34vw] w-[34vw] max-h-[460px] max-w-[460px] bg-indigo-500/10" />
+    </div>
+  );
+}
+
 export default function Hero() {
-  const { t } = useLanguage();
+  const { t, activeLang } = useLanguage();
+  const reduceMotion = useReducedMotion();
+  const [inputFocused, setInputFocused] = useState(false);
 
   const [topic, setTopic] = useState('');
 
@@ -54,33 +90,19 @@ export default function Hero() {
   const [errorMessage, setErrorMessage] = useState('');
   const [errorTitleKey, setErrorTitleKey] = useState('connectionError');
 
-  const [loadingIndex, setLoadingIndex] = useState(0);
+  const [progress, setProgress] = useState(INITIAL_PROGRESS);
 
-
+  // The example topics are English, so only type them into an English UI
+  const typedExample = useTypewriter(
+    TYPEWRITER_TOPICS,
+    status === 'idle' && !topic && !inputFocused && !reduceMotion && (activeLang?.code || 'en') === 'en'
+  );
 
   const [uploadStatus, setUploadStatus] = useState('idle'); // 'idle', 'uploading', 'success', 'error'
 
   const [uploadedFilename, setUploadedFilename] = useState('');
 
   const [uploadMessage, setUploadMessage] = useState('');
-
-  // Cycle loading messages
-  useEffect(() => {
-    if (status !== 'loading') {
-      return;
-    }
-
-    const interval = setInterval(() => {
-      setLoadingIndex((prev) => (prev + 1) % LOADING_MESSAGES.length);
-    }, 4500);
-
-    return () => {
-      clearInterval(interval);
-      setLoadingIndex(0);
-    };
-  }, [status]);
-
-
 
   const handleGenerate = async (overrideTopic) => {
     const topicToUse = (typeof overrideTopic === 'string' ? overrideTopic : topic).trim();
@@ -96,23 +118,24 @@ export default function Hero() {
     }, GENERATE_TIMEOUT_MS);
 
     setStatus('loading');
+    setProgress(INITIAL_PROGRESS);
     setErrorMessage('');
     setPanels([]);
     setSourceCitation(null);
     setGrounded(false);
 
     try {
-      const response = await fetch(API_ENDPOINTS.GENERATE, {
+      const response = await fetch(API_ENDPOINTS.GENERATE_STREAM, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
+        body: JSON.stringify({
           topic: topicToUse,
           style: 'comic'
         }),
         signal: controller.signal,
       });
 
-      if (!response.ok) {
+      if (!response.ok || !response.body) {
         const detail = await readErrorDetail(response);
         setErrorTitleKey('generationFailed');
         setErrorMessage(detail || t('serverError'));
@@ -120,7 +143,48 @@ export default function Hero() {
         return;
       }
 
-      const data = await response.json();
+      // Newline-delimited JSON: progress events, then one "done" or "error" event
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let finalEvent = null;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let newline;
+        while ((newline = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (!line) continue;
+          let event;
+          try {
+            event = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (event.stage === 'done' || event.stage === 'error') {
+            finalEvent = event;
+          } else {
+            setProgress((prev) => applyProgressEvent(prev, event));
+          }
+        }
+      }
+
+      if (!finalEvent) {
+        setErrorTitleKey('connectionError');
+        setErrorMessage(t('serverUnreachable'));
+        setStatus('error');
+        return;
+      }
+      if (finalEvent.stage === 'error') {
+        setErrorTitleKey('generationFailed');
+        setErrorMessage(typeof finalEvent.detail === 'string' && finalEvent.detail ? finalEvent.detail : t('serverError'));
+        setStatus('error');
+        return;
+      }
+
+      const data = finalEvent.result || {};
       const citation = data.source_citation || null;
       const sourceType = citation?.source_type;
       const isGrounded = data.grounded === true
@@ -295,7 +359,15 @@ export default function Hero() {
 
       >
 
-        {t('heroTitle1')} <span className="italic text-accent">{t('heroTitleHighlight')}</span>
+        {t('heroTitle1')}{' '}
+        <motion.span
+          className="italic text-accent inline-block"
+          initial={reduceMotion ? false : { opacity: 0, filter: 'blur(14px)', y: 8 }}
+          animate={{ opacity: 1, filter: 'blur(0px)', y: 0 }}
+          transition={{ duration: 1.1, delay: 0.45, ease: 'easeOut' }}
+        >
+          {t('heroTitleHighlight')}
+        </motion.span>
 
       </motion.h2>
 
@@ -323,44 +395,44 @@ export default function Hero() {
 
       >
 
-        <div className="flex flex-col sm:flex-row gap-4">
-
-          <input
-
-            type="text"
-
-            value={topic}
-
-            onChange={(e) => setTopic(e.target.value)}
-
-            onKeyDown={(e) => {
-
-              if (e.key === 'Enter') handleGenerate();
-
-            }}
-
-            placeholder={t('inputPlaceholder')}
-
-            className="flex-1 bg-surface text-text-primary placeholder-text-muted border border-border-dark rounded-xl px-6 py-4 text-lg focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent focus:shadow-[0_0_15px_rgba(232,163,61,0.2)] transition-all"
-
-          />
-
-          <motion.button
-
-            onClick={() => handleGenerate()}
-
-            whileHover={{ scale: 1.02, filter: "brightness(1.1)" }}
-
-            whileTap={{ scale: 0.98 }}
-
-            className="bg-accent text-charcoal font-medium text-lg px-8 py-4 rounded-xl cursor-pointer transition-colors"
-
-          >
-
-            {t('explainIt')}
-
-          </motion.button>
-
+        {/* Prompt box: a light travels around its border */}
+        <div className="relative rounded-2xl p-px overflow-hidden shadow-[0_0_40px_rgba(232,163,61,0.12)] focus-within:shadow-[0_0_50px_rgba(232,163,61,0.25)] transition-shadow">
+          <div className="absolute inset-[-100%] prompt-glow" aria-hidden="true" />
+          <div className="absolute inset-0 rounded-2xl border border-border-dark" aria-hidden="true" />
+          <div className="relative flex flex-col sm:flex-row gap-2 rounded-2xl bg-surface/95 backdrop-blur-md p-2">
+            <div className="relative flex-1">
+              <input
+                type="text"
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                onFocus={() => setInputFocused(true)}
+                onBlur={() => setInputFocused(false)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleGenerate();
+                }}
+                aria-label={t('inputPlaceholder')}
+                placeholder={typedExample ? '' : t('inputPlaceholder')}
+                className="w-full bg-transparent text-text-primary placeholder-text-muted rounded-xl px-5 py-4 text-lg focus:outline-none"
+              />
+              {typedExample && (
+                <span className="pointer-events-none absolute inset-y-0 start-5 flex items-center text-lg text-text-muted" aria-hidden="true">
+                  {typedExample}
+                  <span className="type-caret" />
+                </span>
+              )}
+            </div>
+            <motion.button
+              onClick={() => handleGenerate()}
+              whileHover={{ scale: 1.02, filter: "brightness(1.1)" }}
+              whileTap={{ scale: 0.98 }}
+              className="group inline-flex items-center justify-center gap-2 bg-accent text-charcoal font-medium text-lg px-7 py-4 rounded-xl cursor-pointer transition-colors"
+            >
+              {t('explainIt')}
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 transition-transform group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
+              </svg>
+            </motion.button>
+          </div>
         </div>
 
         {/* Trending Topic Pills */}
@@ -494,121 +566,9 @@ export default function Hero() {
 
 
 
-  // 2. LOADING STATE
+  // 2. LOADING STATE: real progress streamed from the backend
 
-  const renderLoading = () => (
-
-    <motion.div
-
-      key="loading"
-
-      initial={{ opacity: 0, scale: 0.98 }}
-
-      animate={{ opacity: 1, scale: 1 }}
-
-      exit={{ opacity: 0, scale: 0.98 }}
-
-      transition={{ duration: 0.8, ease: "easeOut" }}
-
-      className="w-full max-w-md flex flex-col items-center justify-center space-y-12 py-10"
-
-    >
-
-      {/* Abstract Breathing Rings (AI Thinking) */}
-
-      <div className="relative w-24 h-24 flex items-center justify-center">
-
-        <motion.div 
-
-          className="absolute inset-0 rounded-full border border-accent/20"
-
-          animate={{ scale: [1, 1.5, 1], opacity: [0.5, 0, 0.5] }}
-
-          transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
-
-        />
-
-        <motion.div 
-
-          className="absolute inset-2 rounded-full border border-accent/40"
-
-          animate={{ scale: [1, 1.3, 1], opacity: [0.8, 0.2, 0.8] }}
-
-          transition={{ duration: 3, repeat: Infinity, ease: "easeInOut", delay: 0.5 }}
-
-        />
-
-        <div className="w-3 h-3 rounded-full bg-accent shadow-[0_0_20px_rgba(232,163,61,1)] animate-pulse" />
-
-      </div>
-
-
-
-      {/* Cinematic Text Crossfade */}
-
-      <div className="h-12 relative flex flex-col items-center justify-start w-full">
-
-        <AnimatePresence mode="wait">
-
-          <motion.p
-
-            key={loadingIndex}
-
-            initial={{ opacity: 0, y: 10, filter: "blur(4px)" }}
-
-            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-
-            exit={{ opacity: 0, y: -10, filter: "blur(4px)" }}
-
-            transition={{ duration: 0.6, ease: "easeOut" }}
-
-            className="text-lg md:text-xl text-text-primary font-fraunces absolute text-center w-full tracking-wide"
-
-          >
-
-            {t(LOADING_MESSAGES[loadingIndex].key, LOADING_MESSAGES[loadingIndex].params)}
-
-          </motion.p>
-
-        </AnimatePresence>
-
-      </div>
-
-
-
-      {/* Elegant Step Indicators */}
-
-      <div className="flex items-center gap-3">
-
-        {LOADING_MESSAGES.map((_, idx) => (
-
-          <div
-
-            key={idx}
-
-            className={`h-1 rounded-full transition-all duration-1000 ${
-
-              idx === loadingIndex 
-
-                ? 'w-8 bg-accent shadow-[0_0_8px_rgba(232,163,61,0.6)]' 
-
-                : idx < loadingIndex 
-
-                  ? 'w-2 bg-accent/30'
-
-                  : 'w-2 bg-border-dark'
-
-            }`}
-
-          />
-
-        ))}
-
-      </div>
-
-    </motion.div>
-
-  );
+  const renderLoading = () => <GenerationProgress key="loading" progress={progress} topic={topic.trim()} />;
 
 
 
@@ -789,11 +749,13 @@ export default function Hero() {
 
   return (
 
-    <div className="min-h-screen bg-charcoal text-text-primary font-inter flex flex-col">
+    <div className="relative min-h-screen bg-charcoal text-text-primary font-inter flex flex-col">
+
+      {(status === 'idle' || status === 'loading') && <AmbientBackground />}
 
       {/* Top Bar */}
 
-      <header className="w-full max-w-7xl mx-auto px-4 py-8 flex justify-between items-center">
+      <header className="relative z-10 w-full max-w-7xl mx-auto px-4 py-8 flex justify-between items-center">
 
         <h1 className="font-fraunces text-2xl font-medium tracking-wide">ExplainIT</h1>
 
@@ -805,7 +767,7 @@ export default function Hero() {
 
       {/* Main Content */}
 
-      <main className="flex-1 flex flex-col items-center justify-center px-4 pb-24">
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 pb-24">
 
         <AnimatePresence mode="wait">
 

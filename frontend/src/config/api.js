@@ -2,6 +2,7 @@ export const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL || 'http://localh
 
 export const API_ENDPOINTS = {
   GENERATE: `${API_BASE_URL}/generate`,
+  GENERATE_STREAM: `${API_BASE_URL}/generate-stream`,
   UPLOAD_SOURCE: `${API_BASE_URL}/upload-source`,
   ASK_PANEL: `${API_BASE_URL}/ask-panel`,
   GENERATE_QUIZ: `${API_BASE_URL}/generate-quiz`,
