@@ -33,6 +33,11 @@
 - **Session-Scoped Files:** Every explainer writes its own `{timestamp}_{id}_panel_n.svg/png` files, and LinkedIn posts only ever use that explainer's images.
 - **Safe SVG Output:** Gemini-written SVG is stripped of scripts, event handlers, `foreignObject` and external links, and `/images` is served with a strict Content-Security-Policy.
 
+### 🛰️ Live Progress While It Works
+- **A Real Checklist:** While an explainer is made, a checklist shows what the backend is actually doing (looking in your notes, searching Wikipedia, writing the script, drawing the panels with an "n of 3 ready" count), streamed from `/generate-stream`. Nothing is ticked off on a timer.
+- **Honest About Sources:** The source step turns green only for your notes or Wikipedia. An AI-written summary gets an amber "!" instead.
+- **Inviting Home Screen:** A prompt box with a light travelling round its border, example topics that type themselves in (English UI), and slow glowing background shapes. All of it stops when "reduce motion" is on.
+
 ### 3. 💬 "Ask the Panel" — Interactive AI Tutor Drawer
 - **Context-Aware Deep Dives:** Slide-out drawer on every panel allowing learners to ask *"Why does this step happen?"* or *"Can you give a real-world analogy?"*.
 - **Dynamic Suggested Follow-ups:** Automatically suggests context-specific inquiry questions grounded in the active step's caption and visual diagram.
@@ -246,6 +251,7 @@ npm run dev
 | :--- | :--- | :--- |
 | **`/`** | `GET` | Health check and backend status |
 | **`/generate`** | `POST` | Generates 3 panels, each with a `title`, an animated SVG (`image_url`) and a still PNG (`static_image_url`). `grounded` is `true` only for document/Wikipedia sources. Errors return 502/503 with a `detail` message |
+| **`/generate-stream`** | `POST` | Same as `/generate`, streamed as newline-delimited JSON so the UI can show real progress: `grounding`, `checking` (`notes` / `wikipedia` / `summary`), `source`, `script`, `drawing`, `panel` (`done`/`total`), then one final `done` (with the `/generate` body as `result`) or `error` (`status`, `detail`) event. The web app uses this one |
 | **`/upload-source`** | `POST` | Asynchronous non-blocking document upload (`.txt`, `.pdf` up to 15MB) |
 | **`/ask-panel`** | `POST` | Step-grounded Q&A tutor with follow-up suggestions in the target language. Returns 503 `{success: false}` if Gemini fails |
 | **`/translate-comic`** | `POST` | Translates all comic panels into any target language preserving technical depth |

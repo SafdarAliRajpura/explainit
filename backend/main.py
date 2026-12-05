@@ -10,12 +10,13 @@ import httpx
 import urllib.parse
 import urllib.request
 import threading
+import queue
 import html
 import secrets
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 import xml.etree.ElementTree as ET
 from PIL import Image
-from fastapi.responses import RedirectResponse, HTMLResponse, JSONResponse
+from fastapi.responses import RedirectResponse, HTMLResponse, JSONResponse, StreamingResponse
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from ingest import extract_text_from_file, build_vector_store
@@ -679,6 +680,20 @@ def generate_topic_svg(topic: str, panel: dict, output_path: str, style: str = "
 GROUNDING_THRESHOLD = 1.0  # max FAISS L2 distance for a chunk to count as relevant
 FAISS_INDEX_DIR = "data/faiss_index"
 VERIFIED_SOURCE_TYPES = {"local_document", "wikipedia"}
+
+# Progress reporting for /generate-stream. The streaming endpoint sets a callback on
+# the thread that does the work; everywhere else it is unset and this does nothing.
+_PROGRESS = threading.local()
+
+
+def report_progress(stage: str, **data) -> None:
+    fn = getattr(_PROGRESS, "fn", None)
+    if fn is None:
+        return
+    try:
+        fn({"stage": stage, **data})
+    except Exception as e:
+        print(f"[Progress] Could not report '{stage}': {e}", flush=True)
 
 _vector_store = None
 _vector_store_loaded = False
@@ -1396,6 +1411,7 @@ def fetch_universal_grounding(topic: str) -> Dict[str, Any]:
     try:
         vector_store = get_vector_store()
         if vector_store is not None:
+            report_progress("checking", source="notes")
             results_with_scores = vector_store.similarity_search_with_score(clean_topic, k=4)
             if results_with_scores and results_with_scores[0][1] <= GROUNDING_THRESHOLD:
                 grounded_context = "\n\n".join([doc.page_content for doc, score in results_with_scores])
@@ -1413,6 +1429,7 @@ def fetch_universal_grounding(topic: str) -> Dict[str, Any]:
 
     # Step 2: Wikipedia
     try:
+        report_progress("checking", source="wikipedia")
         print(f"[Universal Grounding] Querying Wikipedia for '{clean_topic}'...", flush=True)
         headers = {"User-Agent": wikipedia_user_agent()}
         search_url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={urllib.parse.quote(clean_topic)}&utf8=&format=json&srlimit=1"
@@ -1445,6 +1462,7 @@ def fetch_universal_grounding(topic: str) -> Dict[str, Any]:
 
     # Step 3: LLM-written summary (not a verified source)
     try:
+        report_progress("checking", source="summary")
         print(f"[Universal Grounding] No source found; asking the LLM for a summary of '{clean_topic}'...", flush=True)
         summary_prompt = f"""Provide an accurate, objective, encyclopedic factual summary of the core principles, verified mechanism, and foundational facts of:
 TOPIC: {clean_topic}
@@ -1474,16 +1492,78 @@ Write 3 concise factual paragraphs explaining what it is, how it operates mechan
             "citation_label": "No source available"
         }
 
+def _request_style(request: "TopicRequest") -> str:
+    style = (request.style or "comic").lower().strip()
+    return style if style in STYLE_CONFIGS else "comic"
+
+
+def _request_base_url(http_req: Optional[Request]) -> str:
+    return str(http_req.base_url).rstrip('/') if http_req else "http://localhost:8000"
+
+
 @app.post("/generate")
 def generate_comic(request: TopicRequest, http_req: Request = None):
-    topic = request.topic
-    style = (request.style or "comic").lower().strip()
-    if style not in STYLE_CONFIGS:
-        style = "comic"
+    return build_comic(request.topic, _request_style(request), _request_base_url(http_req))
 
+
+GENERATE_STREAM_ERROR = "Something went wrong while making the explainer. Please try again."
+
+
+@app.post("/generate-stream")
+def generate_comic_stream(request: TopicRequest, http_req: Request = None):
+    """
+    Same work as /generate, streamed as newline-delimited JSON so the UI can show
+    real progress. Each line is one event with a "stage":
+      grounding | checking {source} | source {source_type, citation_label}
+      | script | drawing {total} | panel {done, total}
+    and the last line is either {"stage": "done", "result": <the /generate body>}
+    or {"stage": "error", "status": <HTTP code>, "detail": <message>}.
+    """
+    topic = request.topic
+    style = _request_style(request)
+    base_url = _request_base_url(http_req)
+    events: "queue.Queue[Optional[dict]]" = queue.Queue()
+
+    def worker():
+        _PROGRESS.fn = events.put
+        try:
+            events.put({"stage": "done", "result": build_comic(topic, style, base_url)})
+        except HTTPException as e:
+            events.put({"stage": "error", "status": e.status_code, "detail": e.detail})
+        except Exception as e:
+            print(f"[Generate] Unexpected error in streamed generation: {e}", flush=True)
+            events.put({"stage": "error", "status": 500, "detail": GENERATE_STREAM_ERROR})
+        finally:
+            _PROGRESS.fn = None
+            events.put(None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def stream():
+        while True:
+            event = events.get()
+            if event is None:
+                return
+            yield json.dumps(event) + "\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def build_comic(topic: str, style: str, base_url: str) -> Dict[str, Any]:
+    """Grounds the topic, writes the 3-panel script and draws the panels."""
     # Find source material: uploaded document, then Wikipedia, then an LLM summary
+    report_progress("grounding")
     grounding_data = fetch_universal_grounding(topic)
     grounded_context = grounding_data["context"]
+    report_progress(
+        "source",
+        source_type=grounding_data.get("source_type", "fallback"),
+        citation_label=grounding_data.get("citation_label", ""),
+    )
 
     prompt = f"""You write friendly 3-panel comic explainers that anyone can understand.
 Write the script for a short comic that explains: \"{topic}\".
@@ -1515,6 +1595,7 @@ Return ONLY valid JSON, no markdown and no code fences, exactly in this shape:
   ]
 }}
 """
+    report_progress("script")
     try:
         response = invoke_llm_with_retry(prompt)
     except Exception as e:
@@ -1566,7 +1647,6 @@ Return ONLY valid JSON, no markdown and no code fences, exactly in this shape:
         # re-created on demand), so a failure here is logged but not fatal.
         png_ok = convert_svg_to_png(svg_path, png_path)
 
-        base_url = str(http_req.base_url).rstrip('/') if http_req else "http://localhost:8000"
         panel["image_url"] = f"{base_url}/images/{svg_filename}?t={cache_buster}"
         if png_ok:
             panel["static_image_url"] = f"{base_url}/images/{png_filename}?t={cache_buster}"
@@ -1577,14 +1657,17 @@ Return ONLY valid JSON, no markdown and no code fences, exactly in this shape:
 
     print(f"[Generate] Generating visuals for {len(script['panels'])} panels in parallel...", flush=True)
     failed = 0
+    total = len(script["panels"])
+    report_progress("drawing", total=total)
     with ThreadPoolExecutor(max_workers=3) as executor:
         futures = [executor.submit(process_panel, panel) for panel in script["panels"]]
-        for future in as_completed(futures):
+        for done, future in enumerate(as_completed(futures), start=1):
             try:
                 future.result()
             except Exception as e:
                 failed += 1
                 print(f"[Generate] Worker error: {e}", flush=True)
+            report_progress("panel", done=done, total=total)
     if failed or any("image_url" not in p for p in script["panels"]):
         raise HTTPException(status_code=500, detail="Could not create the panel images. Please try again.")
 

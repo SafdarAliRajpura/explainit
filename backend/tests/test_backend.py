@@ -216,6 +216,56 @@ def test_generate_passes_character_and_scene_plan_to_the_illustrator(client, mon
         assert panel["static_image_url"].split("?")[0].endswith(".png")
 
 
+def read_stream(response):
+    return [json.loads(line) for line in response.text.splitlines() if line.strip()]
+
+
+def test_generate_stream_reports_real_progress_then_the_result(client, monkeypatch):
+    monkeypatch.setattr(main, "fetch_universal_grounding", lambda topic: {
+        "context": "ctx", "source_title": "Wikipedia: GAN", "source_url": "u",
+        "source_type": "wikipedia", "citation_label": "Wikipedia — GAN",
+    })
+    monkeypatch.setattr(main, "invoke_llm_with_retry", fake_llm(THREE_PANELS))
+    r = client.post("/generate-stream", json={"topic": "How GANs work"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/x-ndjson")
+    events = read_stream(r)
+    stages = [e["stage"] for e in events]
+    assert stages[:4] == ["grounding", "source", "script", "drawing"]
+    assert events[1]["source_type"] == "wikipedia"
+    assert [e["done"] for e in events if e["stage"] == "panel"] == [1, 2, 3]
+    assert stages[-1] == "done"
+    result = events[-1]["result"]
+    assert result["grounded"] is True
+    assert [p["panel_number"] for p in result["panels"]] == [1, 2, 3]
+
+
+def test_generate_stream_ends_with_an_error_event(client, monkeypatch):
+    monkeypatch.setattr(main, "fetch_universal_grounding", lambda topic: {"context": "c", "source_type": "wikipedia"})
+    monkeypatch.setattr(main, "invoke_llm_with_retry", fake_llm(fail=True))
+    events = read_stream(client.post("/generate-stream", json={"topic": "x"}))
+    assert events[-1]["stage"] == "error" and events[-1]["status"] == 503
+    assert "busy" in events[-1]["detail"]
+
+
+def test_grounding_reports_each_source_it_checks(monkeypatch):
+    seen = []
+    monkeypatch.setattr(main, "get_vector_store", lambda: None)
+
+    def no_network(*args, **kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setattr(main.urllib.request, "urlopen", no_network)
+    monkeypatch.setattr(main, "invoke_llm_with_retry", fake_llm("A summary."))
+    main._PROGRESS.fn = seen.append
+    try:
+        res = main.fetch_universal_grounding("Something obscure")
+    finally:
+        main._PROGRESS.fn = None
+    assert [e["source"] for e in seen if e["stage"] == "checking"] == ["wikipedia", "summary"]
+    assert res["source_type"] == "scientific_synthesis"
+
+
 def test_illustration_skips_rate_limited_models_for_a_while(monkeypatch):
     calls = []
 
