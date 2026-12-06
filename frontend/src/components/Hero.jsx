@@ -13,6 +13,7 @@ import HeroVisual from './home/HeroVisual';
 import { ExampleGallery, ClosingCta, SiteFooter } from './home/HomeSections';
 import HowItWorks3D from './home/HowItWorks3D';
 import FeatureRing from './home/FeatureRing';
+import TopicUniverse from './home/TopicUniverse';
 import { SAMPLE_COMICS, withAbsoluteUrls } from '../config/samples';
 import { INITIAL_PROGRESS, applyProgressEvent } from '../config/generationProgress';
 import { preloadLoadingScene } from './loading3d/capability';
@@ -518,6 +519,13 @@ export default function Hero() {
       </section>
 
       <ExampleGallery samples={SAMPLE_COMICS} onOpen={openSample} t={t} />
+      <TopicUniverse
+        t={t}
+        onPick={(picked) => {
+          window.scrollTo({ top: 0 });
+          handleSelectTrending(picked);
+        }}
+      />
       <HowItWorks3D t={t} />
       <FeatureRing t={t} onOpenTour={() => setTourOpen(true)} />
       <ClosingCta t={t} onStart={focusPrompt} />
@@ -647,7 +655,7 @@ export default function Hero() {
           </h1>
           {status === 'idle' && (
             <nav aria-label="ExplainIT" className="hidden md:flex items-center gap-1 text-sm">
-              {[['examples', 'navExamples'], ['how', 'navHow'], ['features', 'navFeatures']].map(([id, key]) => (
+              {[['examples', 'navExamples'], ['explore', 'navExplore'], ['how', 'navHow'], ['features', 'navFeatures']].map(([id, key]) => (
                 <a key={id} href={`#${id}`} className="px-3 py-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface/70 transition-colors">
                   {t(key)}
                 </a>

@@ -492,7 +492,7 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
 
   // Back to home, topic, source and language: one line on desktop, two on phones
   const topBar = (
-    <div className="w-full flex flex-wrap items-center gap-x-4 gap-y-3 mb-6 sm:mb-8">
+    <div className="w-full flex flex-wrap items-center gap-x-4 gap-y-3 mb-6 sm:mb-5">
       <button
         onClick={resetToHome}
         className="shrink-0 h-10 ps-2.5 pe-3.5 flex items-center gap-1.5 rounded-full border border-border-dark bg-surface text-sm text-text-muted hover:text-text-primary hover:border-text-muted transition-colors cursor-pointer"
@@ -554,8 +554,30 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
 
   // ── Comic reader view ───────────────────────────────────────────────────────
   return (
-    <div className="w-full max-w-7xl mx-auto flex flex-col items-center pb-28 sm:pb-24">
+    <div className="w-full max-w-7xl mx-auto flex flex-col items-center pb-28 sm:pb-10">
       {topBar}
+
+      <ReaderDock
+        player={
+          <AudioNarrationPlayer
+            panels={activePanels}
+            currentIndex={currentIndex}
+            onGoToPanel={goToPanel}
+            isSpeaking={isSpeaking}
+            setIsSpeaking={setIsSpeaking}
+            language={activeLang}
+          />
+        }
+        onAsk={openTutorDrawer}
+        onQuiz={handleOpenQuiz}
+        onOpenStudio={() => setShowShareStudio(true)}
+        onPostPanel={() => handleShare(currentPanel?.panel_number, currentPanel?.caption)}
+        postStatus={postStatus}
+        linkedinConnected={linkedinConnected}
+        linkedinName={linkedinName}
+        onConnectLinkedin={handleConnectLinkedin}
+        t={t}
+      />
 
       <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-12 items-stretch">
         {/* The comic page, turned like a real comic */}
@@ -720,28 +742,6 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
           />
         </div>
       </div>
-
-      <ReaderDock
-        player={
-          <AudioNarrationPlayer
-            panels={activePanels}
-            currentIndex={currentIndex}
-            onGoToPanel={goToPanel}
-            isSpeaking={isSpeaking}
-            setIsSpeaking={setIsSpeaking}
-            language={activeLang}
-          />
-        }
-        onAsk={openTutorDrawer}
-        onQuiz={handleOpenQuiz}
-        onOpenStudio={() => setShowShareStudio(true)}
-        onPostPanel={() => handleShare(currentPanel?.panel_number, currentPanel?.caption)}
-        postStatus={postStatus}
-        linkedinConnected={linkedinConnected}
-        linkedinName={linkedinName}
-        onConnectLinkedin={handleConnectLinkedin}
-        t={t}
-      />
 
       {/* Lightbox Modal for High-Resolution Vector Inspection */}
       <AnimatePresence>

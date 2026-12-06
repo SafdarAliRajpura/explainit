@@ -46,7 +46,7 @@ function DockButton({ icon, label, onClick, primary = false, ...rest }) {
 
 /**
  * The reader's action bar: narration, Ask AI, quiz and a Share menu.
- * Floats at the bottom of the screen; on phones it is a full-width bar.
+ * Sits above the comic as a toolbar; on phones it is a full-width bar fixed to the bottom.
  */
 export default function ReaderDock({
   player,
@@ -98,10 +98,10 @@ export default function ReaderDock({
     <motion.div
       role="toolbar"
       aria-label={t('readerActions')}
-      initial={{ y: 40, opacity: 0 }}
+      initial={{ y: 16, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
-      transition={{ ...T.slow, delay: 0.25 }}
-      className="fixed z-30 bottom-0 inset-x-0 sm:bottom-5 sm:inset-x-0 sm:mx-auto sm:w-fit
+      transition={{ ...T.slow, delay: 0.15 }}
+      className="fixed z-30 bottom-0 inset-x-0 sm:relative sm:inset-auto sm:bottom-auto sm:mx-auto sm:w-fit sm:mb-6
         flex items-center justify-between sm:justify-center gap-0.5 sm:gap-1.5
         px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-1.5
         bg-surface/90 backdrop-blur-xl border-t sm:border border-border-dark sm:rounded-2xl shadow-raised"
@@ -124,11 +124,11 @@ export default function ReaderDock({
           {shareOpen && (
             <motion.div
               role="menu"
-              initial={{ opacity: 0, y: 8, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.97, transition: T.exit }}
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97, transition: T.exit }}
               transition={T.base}
-              className="absolute bottom-full mb-3 end-0 sm:start-1/2 sm:end-auto sm:-ms-32 w-64 p-1.5 rounded-2xl bg-surface border border-border-dark shadow-raised origin-bottom"
+              className="absolute z-40 bottom-full mb-3 end-0 sm:bottom-auto sm:top-full sm:mb-0 sm:mt-3 sm:start-1/2 sm:end-auto sm:-ms-32 w-64 p-1.5 rounded-2xl bg-surface border border-border-dark shadow-raised origin-bottom sm:origin-top"
             >
               <button role="menuitem" onClick={pick(onOpenStudio)} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-start text-text-primary hover:bg-surface-raised hover:text-accent-ink cursor-pointer transition-colors">
                 <Icon name="studio" className="w-4 h-4 text-accent-ink shrink-0" />
