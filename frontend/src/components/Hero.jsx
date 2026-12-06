@@ -1,5 +1,6 @@
 import { useLanguage } from '../hooks/useLanguage';
 import LanguageSwitcher from './LanguageSwitcher';
+import ThemeToggle from './ui/ThemeToggle';
 import { useState, useEffect, useRef } from 'react';
 
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
@@ -392,7 +393,7 @@ export default function Hero() {
           >
             {t('heroTitle1')}{' '}
             <motion.span
-              className="italic text-accent inline-block"
+              className="italic text-accent-ink inline-block"
               initial={reduceMotion ? false : { opacity: 0, filter: 'blur(14px)', y: 8 }}
               animate={{ opacity: 1, filter: 'blur(0px)', y: 0 }}
               transition={{ duration: 1.1, delay: 0.45, ease: 'easeOut' }}
@@ -406,9 +407,9 @@ export default function Hero() {
 
           {/* Prompt card: ask a topic, or ground it in your own notes */}
           <motion.div variants={itemVariants} className="mt-8 w-full max-w-xl mx-auto lg:mx-0">
-            <div className="relative rounded-2xl p-px overflow-hidden shadow-[0_0_40px_rgba(232,163,61,0.12)] focus-within:shadow-[0_0_50px_rgba(232,163,61,0.25)] transition-shadow">
+            <div className="group relative rounded-2xl p-px overflow-hidden shadow-[0_0_40px_rgba(232,163,61,0.12)] focus-within:shadow-[0_0_50px_rgba(232,163,61,0.25)] transition-shadow">
               <div className="absolute inset-[-100%] prompt-glow" aria-hidden="true" />
-              <div className="absolute inset-0 rounded-2xl border border-border-dark" aria-hidden="true" />
+              <div className="absolute inset-0 rounded-2xl border border-border-dark group-has-[input:focus-visible]:border-2 group-has-[input:focus-visible]:border-accent/80 transition-colors" aria-hidden="true" />
               <div className="relative rounded-2xl bg-surface/95 backdrop-blur-md p-2">
                 <div role="tablist" aria-label={t('tabTopic')} className="flex gap-1 p-1 mb-2 rounded-xl bg-charcoal/60 w-full sm:w-fit">
                   <button role="tab" type="button" aria-selected={promptTab === 'topic'} onClick={() => setPromptTab('topic')} className={tabClass(promptTab === 'topic')}>
@@ -449,7 +450,7 @@ export default function Hero() {
                           onClick={() => handleGenerate()}
                           whileHover={{ scale: 1.02, filter: 'brightness(1.1)' }}
                           whileTap={{ scale: 0.98 }}
-                          className="group inline-flex items-center justify-center gap-2 bg-accent text-charcoal font-medium text-lg px-7 py-4 rounded-xl cursor-pointer transition-colors"
+                          className="group inline-flex items-center justify-center gap-2 bg-accent text-on-accent font-medium text-lg px-7 py-4 rounded-xl cursor-pointer transition-colors"
                         >
                           {t('explainIt')}
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 transition-transform group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5" aria-hidden="true">
@@ -458,7 +459,7 @@ export default function Hero() {
                         </motion.button>
                       </div>
                       {uploadStatus === 'success' && (
-                        <p className="px-3 pt-2 pb-1 text-xs text-accent text-start">{t('notesReady', { name: uploadedFilename })}</p>
+                        <p className="px-3 pt-2 pb-1 text-xs text-accent-ink text-start">{t('notesReady', { name: uploadedFilename })}</p>
                       )}
                     </motion.div>
                   ) : (
@@ -476,7 +477,7 @@ export default function Hero() {
                         }`}
                       >
                         <input type="file" className="sr-only" accept=".txt,.pdf" onChange={handleFileUpload} disabled={uploadStatus === 'uploading'} />
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} className="w-7 h-7 text-accent" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} className="w-7 h-7 text-accent-ink" aria-hidden="true">
                           <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
                         </svg>
                         <span className="text-sm text-text-primary">{uploadStatus === 'uploading' ? t('uploading') : t('dropNotes')}</span>
@@ -502,7 +503,7 @@ export default function Hero() {
                   className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface/80 hover:bg-surface-raised border border-border-dark hover:border-accent/60 text-xs text-text-muted hover:text-text-primary transition-all cursor-pointer active:scale-95"
                 >
                   <span aria-hidden="true">{item.icon}</span>
-                  <span className="font-medium group-hover:text-accent transition-colors">{item.label}</span>
+                  <span className="font-medium group-hover:text-accent-ink transition-colors">{item.label}</span>
                 </button>
               ))}
             </div>
@@ -639,7 +640,7 @@ export default function Hero() {
             {status === 'idle' ? (
               'ExplainIT'
             ) : (
-              <button type="button" onClick={() => setStatus('idle')} className="cursor-pointer hover:text-accent transition-colors">ExplainIT</button>
+              <button type="button" onClick={() => setStatus('idle')} className="cursor-pointer hover:text-accent-ink transition-colors">ExplainIT</button>
             )}
           </h1>
           {status === 'idle' && (
@@ -659,10 +660,11 @@ export default function Hero() {
                 className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-border-dark bg-surface/70 text-xs font-medium text-text-muted hover:text-text-primary hover:border-accent/50 transition-colors cursor-pointer"
                 aria-label={t('tourButton')}
               >
-                <svg viewBox="0 0 24 24" fill="currentColor" className="w-3 h-3 text-accent rtl:-scale-x-100" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
+                <svg viewBox="0 0 24 24" fill="currentColor" className="w-3 h-3 text-accent-ink rtl:-scale-x-100" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
                 {t('tourShort')}
               </button>
             )}
+            <ThemeToggle />
             {status !== 'success' && <LanguageSwitcher />}
           </div>
         </div>

@@ -441,12 +441,13 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
     const handleKeyDown = (e) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
       if (isEditableTarget(e.target)) return;
-      if (e.key === 'ArrowRight') {
-        setCurrentIndex(prev => (prev < panels.length - 1 ? prev + 1 : prev));
-      }
-      if (e.key === 'ArrowLeft') {
-        setCurrentIndex(prev => (prev > 0 ? prev - 1 : prev));
-      }
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      // The reader is mirrored in Arabic and Urdu, so "forward" is the left arrow there
+      const rtl = document.documentElement.dir === 'rtl';
+      const forward = (e.key === 'ArrowRight') !== rtl;
+      setCurrentIndex(prev => (forward
+        ? (prev < panels.length - 1 ? prev + 1 : prev)
+        : (prev > 0 ? prev - 1 : prev)));
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -508,13 +509,15 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
               href={sourceCitation.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-w-0 inline-flex items-center gap-1.5 text-xs text-text-muted hover:text-accent font-medium pe-3 transition-colors group cursor-pointer"
+              className="min-w-0 inline-flex items-center gap-1.5 text-xs text-text-muted hover:text-accent-ink font-medium pe-3 transition-colors group cursor-pointer"
               title={t('inspectSource', { title: sourceCitation.title || sourceCitation.url })}
             >
-              <span className="truncate min-w-12 max-w-[120px] sm:max-w-[220px]">
+              {/* On the narrowest phones the name would shrink to a letter: show just the icon */}
+              <span className="hidden min-[380px]:block truncate min-w-12 max-w-[120px] sm:max-w-[220px]">
                 {sourceCitation.citation_label || sourceCitation.title || topic}
               </span>
-              <svg className="w-3.5 h-3.5 text-accent/70 group-hover:text-accent shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <span className="sr-only min-[380px]:hidden">{sourceCitation.citation_label || sourceCitation.title || topic}</span>
+              <svg className="w-3.5 h-3.5 text-accent-ink/70 group-hover:text-accent-ink shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
               </svg>
             </a>
@@ -583,7 +586,7 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
                   <button
                     onClick={toggleAnimation}
                     aria-pressed={animatePanels}
-                    className="absolute top-3 end-3 z-10 px-2.5 py-1.5 rounded-lg bg-surface/90 hover:bg-border-dark border border-border-dark text-text-muted hover:text-accent transition-colors cursor-pointer shadow-lg backdrop-blur-sm flex items-center gap-1.5 text-xs font-medium"
+                    className="absolute top-3 end-3 z-10 px-2.5 py-1.5 rounded-lg bg-surface/90 hover:bg-border-dark border border-border-dark text-text-muted hover:text-accent-ink transition-colors cursor-pointer shadow-lg backdrop-blur-sm flex items-center gap-1.5 text-xs font-medium"
                     title={animatePanels ? t('stopAnimation') : t('playAnimation')}
                   >
                     {animatePanels ? (
@@ -598,7 +601,7 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
                 {/* Full resolution */}
                 <button
                   onClick={() => setIsZoomed(true)}
-                  className="absolute bottom-3 end-3 z-10 px-2.5 py-1.5 rounded-lg bg-surface/90 hover:bg-border-dark border border-border-dark text-text-muted hover:text-accent transition-[opacity,color] sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer shadow-lg backdrop-blur-sm flex items-center gap-1.5 text-xs font-medium"
+                  className="absolute bottom-3 end-3 z-10 px-2.5 py-1.5 rounded-lg bg-surface/90 hover:bg-border-dark border border-border-dark text-text-muted hover:text-accent-ink transition-[opacity,color] sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer shadow-lg backdrop-blur-sm flex items-center gap-1.5 text-xs font-medium"
                   title={t('viewFullResolution')}
                 >
                   <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -647,7 +650,7 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
                     initial={{ scale: 0, rotate: -30 }}
                     animate={{ scale: 1, rotate: 0 }}
                     transition={{ ...T.pop, delay: 0.15 }}
-                    className="w-12 h-12 rounded-full bg-accent/15 border border-accent/40 text-accent flex items-center justify-center"
+                    className="w-12 h-12 rounded-full bg-accent/15 border border-accent/40 text-accent-ink flex items-center justify-center"
                   >
                     <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
                   </motion.span>
@@ -658,11 +661,11 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
                       onClick={handleOpenQuiz}
                       whileHover={{ scale: 1.02 }}
                       whileTap={{ scale: 0.98 }}
-                      className="h-11 px-5 flex items-center gap-2 rounded-xl bg-accent text-charcoal font-semibold text-sm cursor-pointer"
+                      className="h-11 px-5 flex items-center gap-2 rounded-xl bg-accent text-on-accent font-semibold text-sm cursor-pointer"
                     >
                       {t('testYourself')}
                     </motion.button>
-                    <button onClick={() => setShowShareStudio(true)} className="h-11 px-5 rounded-xl border border-border-dark text-text-primary hover:border-accent/50 hover:text-accent text-sm font-medium cursor-pointer transition-colors">
+                    <button onClick={() => setShowShareStudio(true)} className="h-11 px-5 rounded-xl border border-border-dark text-text-primary hover:border-accent/50 hover:text-accent-ink text-sm font-medium cursor-pointer transition-colors">
                       {t('carouselStudio')}
                     </button>
                     <button onClick={readAgain} className="h-11 px-4 rounded-xl text-text-muted hover:text-text-primary text-sm font-medium cursor-pointer transition-colors">
@@ -680,11 +683,11 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
                   className="p-6 sm:p-8"
                 >
                   <div className="flex items-center justify-between gap-3 mb-4">
-                    <p className="text-accent text-sm font-semibold">
+                    <p className="text-accent-ink text-sm font-semibold">
                       {t('panelOf', { current: currentIndex + 1, total: panels.length })}
                     </p>
                     {isSpeaking && (
-                      <span className="flex items-center gap-1.5 text-xs font-semibold text-accent">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-accent-ink">
                         <span className="flex items-end gap-0.5 h-3" aria-hidden="true">
                           <span className="w-0.5 h-2 bg-accent rounded-full animate-pulse" />
                           <span className="w-0.5 h-3 bg-accent rounded-full animate-pulse [animation-delay:150ms]" />
@@ -695,9 +698,9 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
                     )}
                   </div>
                   {currentPanel?.title && (
-                    <h3 className="text-accent/90 text-lg md:text-xl font-semibold mb-3">{currentPanel.title}</h3>
+                    <h3 dir="auto" className="text-accent-ink/90 text-lg md:text-xl font-semibold mb-3">{currentPanel.title}</h3>
                   )}
-                  <p className="font-fraunces text-2xl md:text-3xl text-text-primary leading-[1.4]">
+                  <p dir="auto" className="font-fraunces text-2xl md:text-3xl text-text-primary leading-[1.4]">
                     {currentPanel?.caption}
                   </p>
                 </motion.div>
@@ -783,7 +786,7 @@ export default function ComicReader({ panels, topic, sourceCitation, grounded = 
               </div>
               
               <div className="w-full pt-3 border-t border-border-dark flex items-center justify-between text-xs text-text-muted">
-                <span id={lightboxTitleId} className="tracking-wider uppercase font-semibold text-accent">
+                <span id={lightboxTitleId} className="tracking-wider uppercase font-semibold text-accent-ink">
                   {t('panelOf', { current: currentIndex + 1, total: panels.length })}
                 </span>
                 <span className="capitalize text-text-primary font-medium truncate max-w-md">

@@ -21,7 +21,7 @@ function SourceGlyph({ k }) {
   if (k === 'wikipedia') return <span className="font-fraunces text-lg font-semibold leading-none">W</span>;
   if (k === 'summary') {
     return (
-      <svg viewBox="0 0 24 24" className="w-5 h-5 text-accent" fill="currentColor" aria-hidden="true">
+      <svg viewBox="0 0 24 24" className="w-5 h-5 text-accent-ink" fill="currentColor" aria-hidden="true">
         <path d="M10 3c.4 4.2 2.8 6.6 7 7-4.2.4-6.6 2.8-7 7-.4-4.2-2.8-6.6-7-7 4.2-.4 6.6-2.8 7-7zM18 2c.2 1.6 1 2.4 2.6 2.6-1.6.2-2.4 1-2.6 2.6-.2-1.6-1-2.4-2.6-2.6C17 4.4 17.8 3.6 18 2z" />
       </svg>
     );

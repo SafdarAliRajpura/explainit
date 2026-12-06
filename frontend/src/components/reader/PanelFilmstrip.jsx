@@ -50,7 +50,7 @@ export default function PanelFilmstrip({ panels, currentIndex, finished, onGoTo,
                 )}
                 <span
                   className={`absolute bottom-1 start-1 min-w-5 h-5 px-1 rounded-md text-xs font-semibold flex items-center justify-center ${
-                    active ? 'bg-accent text-charcoal' : 'bg-charcoal/85 text-text-primary'
+                    active ? 'bg-accent text-on-accent' : 'bg-charcoal/85 text-text-primary'
                   }`}
                 >
                   {idx + 1}
@@ -64,7 +64,7 @@ export default function PanelFilmstrip({ panels, currentIndex, finished, onGoTo,
       {isLast && !finished ? (
         <button
           onClick={onFinish}
-          className="shrink-0 h-11 px-4 flex items-center gap-1.5 rounded-full border border-accent/60 bg-accent/10 text-accent hover:bg-accent hover:text-charcoal text-sm font-semibold transition-colors cursor-pointer"
+          className="shrink-0 h-11 px-4 flex items-center gap-1.5 rounded-full border border-accent/60 bg-accent/10 text-accent-ink hover:bg-accent hover:text-on-accent text-sm font-semibold transition-colors cursor-pointer"
         >
           <span>{t('finish')}</span>
           <Chevron flip />

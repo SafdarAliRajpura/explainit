@@ -554,7 +554,7 @@ export default function Quiz({
                     <span className="sr-only">{right ? t.correct : t.notQuite}</span>
                   </span>
                   <span className="flex-1 min-w-0">
-                    <span className="block text-sm text-text-primary">{q.question}</span>
+                    <span dir="auto" className="block text-sm text-text-primary">{q.question}</span>
                     <span className="block text-xs text-text-muted mt-1">
                       {t.correctAnswer}: <span className="text-text-primary/90">{q.options[q.correct_index]}</span>
                     </span>
@@ -586,7 +586,7 @@ export default function Quiz({
           <motion.button
             onClick={leaveToHome}
             whileHover={{ y: -2 }} whileTap={{ scale: 0.97 }}
-            className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-accent text-charcoal text-sm font-semibold shadow-glow cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-accent text-on-accent text-sm font-semibold shadow-glow cursor-pointer"
           >
             {t.explainAnother}
           </motion.button>
@@ -653,7 +653,7 @@ export default function Quiz({
           initial={{ opacity: 0, y: -4 }}
           animate={{ opacity: 1, y: 0 }}
           role="status"
-          className="flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-accent/10 border border-accent/30 text-accent text-xs font-medium"
+          className="flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-accent/10 border border-accent/30 text-accent-ink text-xs font-medium"
         >
           <span className="w-3 h-3 rounded-full border-2 border-accent border-t-transparent animate-spin" aria-hidden="true" />
           <span>{t.translatingQuiz}</span>
@@ -677,7 +677,7 @@ export default function Quiz({
               {t.question} {currentIndex + 1} {t.of} {questions.length}
             </span>
 
-            <h2 className="font-fraunces text-2xl md:text-[1.75rem] text-text-primary leading-[1.4]">
+            <h2 dir="auto" className="font-fraunces text-2xl md:text-[1.75rem] text-text-primary leading-[1.4]">
               {currentQ.question}
             </h2>
 
@@ -693,7 +693,7 @@ export default function Quiz({
                     animate={answered && chosen ? (isRight ? pop : shake) : undefined}
                     className={`w-full flex items-center gap-4 text-start px-4 sm:px-5 py-4 rounded-xl border bg-charcoal transition-[border-color,background-color,transform,opacity] duration-200 text-base ${optionClass(idx)}`}
                   >
-                    <span className={`shrink-0 w-7 h-7 rounded-lg border flex items-center justify-center text-xs font-bold ${answered && idx === currentQ.correct_index ? 'bg-green-500 border-green-500 text-charcoal' : answered && chosen ? 'bg-red-400 border-red-400 text-charcoal' : 'border-current opacity-70'}`}>
+                    <span className={`shrink-0 w-7 h-7 rounded-lg border flex items-center justify-center text-xs font-bold ${answered && idx === currentQ.correct_index ? 'bg-green-500 border-green-500 text-on-accent' : answered && chosen ? 'bg-red-400 border-red-400 text-on-accent' : 'border-current opacity-70'}`}>
                       {answered && idx === currentQ.correct_index ? (
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={3} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
                       ) : answered && chosen ? (
@@ -702,7 +702,7 @@ export default function Quiz({
                         ['A', 'B', 'C', 'D'][idx]
                       )}
                     </span>
-                    <span className="flex-1">{option}</span>
+                    <span dir="auto" className="flex-1">{option}</span>
                   </motion.button>
                 );
               })}
@@ -722,10 +722,10 @@ export default function Quiz({
                     role="status"
                     className={`mt-6 rounded-xl border border-s-4 px-5 py-4 ${isRight ? 'bg-green-500/5 border-green-500/25 border-s-green-400' : 'bg-accent/5 border-accent/25 border-s-accent'}`}
                   >
-                    <p className={`text-sm font-semibold mb-1 ${isRight ? 'text-green-300' : 'text-accent'}`}>
+                    <p className={`text-sm font-semibold mb-1 ${isRight ? 'text-green-300' : 'text-accent-ink'}`}>
                       {isRight ? t.correct : t.notQuite}
                     </p>
-                    <p className="text-text-primary/90 text-base leading-relaxed">{currentQ.explanation}</p>
+                    <p dir="auto" className="text-text-primary/90 text-base leading-relaxed">{currentQ.explanation}</p>
                   </div>
                 </motion.div>
               )}
@@ -748,7 +748,7 @@ export default function Quiz({
               disabled={localTranslating}
               whileHover={{ y: -2 }}
               whileTap={{ scale: 0.97 }}
-              className="ms-auto bg-accent text-charcoal font-semibold text-sm px-8 py-3.5 rounded-xl shadow-glow cursor-pointer"
+              className="ms-auto bg-accent text-on-accent font-semibold text-sm px-8 py-3.5 rounded-xl shadow-glow cursor-pointer"
             >
               {isLast ? t.seeResults : t.nextQuestion}
             </motion.button>

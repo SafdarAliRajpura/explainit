@@ -31,15 +31,15 @@ function DockButton({ icon, label, onClick, primary = false, ...rest }) {
       onClick={onClick}
       whileTap={{ scale: 0.95 }}
       transition={T.fast}
-      className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 min-w-14 sm:min-w-0 h-12 sm:h-11 px-2 sm:px-4 rounded-xl text-xs sm:text-sm font-medium cursor-pointer transition-colors whitespace-nowrap ${
+      className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 min-w-0 flex-1 sm:flex-none h-12 sm:h-11 px-1.5 sm:px-4 rounded-xl text-xs sm:text-sm font-medium cursor-pointer transition-colors whitespace-nowrap ${
         primary
-          ? 'bg-accent text-charcoal hover:brightness-110 font-semibold'
-          : 'text-text-primary hover:bg-surface-raised hover:text-accent'
+          ? 'bg-accent text-on-accent hover:brightness-110 font-semibold'
+          : 'text-text-primary hover:bg-surface-raised hover:text-accent-ink'
       }`}
       {...rest}
     >
       {icon}
-      <span className="max-w-[4.5rem] sm:max-w-none truncate">{label}</span>
+      <span className="max-w-full truncate">{label}</span>
     </motion.button>
   );
 }
@@ -102,7 +102,7 @@ export default function ReaderDock({
       animate={{ y: 0, opacity: 1 }}
       transition={{ ...T.slow, delay: 0.25 }}
       className="fixed z-30 bottom-0 inset-x-0 sm:bottom-5 sm:inset-x-0 sm:mx-auto sm:w-fit
-        flex items-center justify-between sm:justify-center gap-1 sm:gap-1.5
+        flex items-center justify-between sm:justify-center gap-0.5 sm:gap-1.5
         px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-1.5
         bg-surface/90 backdrop-blur-xl border-t sm:border border-border-dark sm:rounded-2xl shadow-raised"
     >
@@ -111,7 +111,7 @@ export default function ReaderDock({
 
       <DockButton icon={<Icon name="ask" />} label={t('askAi')} onClick={onAsk} title={t('askTutorAboutStep')} />
 
-      <div ref={shareRef} className="relative">
+      <div ref={shareRef} className="relative flex-1 sm:flex-none min-w-0 flex">
         <DockButton
           ref={shareButtonRef}
           icon={<Icon name="share" />}
@@ -130,15 +130,15 @@ export default function ReaderDock({
               transition={T.base}
               className="absolute bottom-full mb-3 end-0 sm:start-1/2 sm:end-auto sm:-ms-32 w-64 p-1.5 rounded-2xl bg-surface border border-border-dark shadow-raised origin-bottom"
             >
-              <button role="menuitem" onClick={pick(onOpenStudio)} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-start text-text-primary hover:bg-surface-raised hover:text-accent cursor-pointer transition-colors">
-                <Icon name="studio" className="w-4 h-4 text-accent shrink-0" />
+              <button role="menuitem" onClick={pick(onOpenStudio)} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-start text-text-primary hover:bg-surface-raised hover:text-accent-ink cursor-pointer transition-colors">
+                <Icon name="studio" className="w-4 h-4 text-accent-ink shrink-0" />
                 <span>{t('carouselStudio')}</span>
               </button>
               <button
                 role="menuitem"
                 onClick={pick(onPostPanel)}
                 disabled={postStatus === 'posting'}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-start text-text-primary hover:bg-surface-raised hover:text-accent cursor-pointer transition-colors disabled:opacity-60"
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-start text-text-primary hover:bg-surface-raised hover:text-accent-ink cursor-pointer transition-colors disabled:opacity-60"
               >
                 <LinkedInIcon className="w-4 h-4 text-[#0A66C2] shrink-0" />
                 <span>{postLabel}</span>
