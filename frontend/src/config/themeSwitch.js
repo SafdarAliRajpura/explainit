@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom';
 import { saveTheme } from './theme';
 
-const DURATION = { light: 950, dark: 800 };
+const DURATION = { light: 1700, dark: 1500 };
 
 /** How far the light has to travel from (x, y) to reach the farthest corner of a w x h screen. */
 export function revealRadius(x, y, w, h) {
@@ -32,7 +32,7 @@ export function switchTheme(next, origin, commit) {
   root.style.setProperty('--switch-y', `${y}px`);
   // the extra 160px lets the soft edge clear the corner
   root.style.setProperty('--switch-r', `${revealRadius(x, y, window.innerWidth, window.innerHeight) + 160}px`);
-  root.style.setProperty('--switch-ms', `${DURATION[next] ?? 900}ms`);
+  root.style.setProperty('--switch-ms', `${DURATION[next] ?? 1600}ms`);
   root.dataset.themeSwitch = next === 'light' ? 'to-light' : 'to-dark';
 
   const transition = document.startViewTransition(() => flushSync(apply));

@@ -24,7 +24,7 @@ export default function ThemeToggle({ className = '' }) {
       <svg
         key={theme}
         viewBox="0 0 24 24"
-        className="w-[18px] h-[18px] motion-safe:animate-[icon-turn_600ms_cubic-bezier(0.2,1.4,0.4,1)_both]"
+        className="w-[18px] h-[18px] motion-safe:animate-[icon-turn_900ms_cubic-bezier(0.25,1.25,0.4,1)_both]"
         fill="none"
         stroke="currentColor"
         strokeWidth="1.6"

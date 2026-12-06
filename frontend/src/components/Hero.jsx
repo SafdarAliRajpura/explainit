@@ -10,7 +10,9 @@ import ComicReader from './ComicReader';
 import GenerationProgress from './GenerationProgress';
 import TourVideoModal from './TourVideoModal';
 import HeroVisual from './home/HeroVisual';
-import { ExampleGallery, HowItWorks, FeatureGrid, ClosingCta, SiteFooter } from './home/HomeSections';
+import { ExampleGallery, ClosingCta, SiteFooter } from './home/HomeSections';
+import HowItWorks3D from './home/HowItWorks3D';
+import FeatureRing from './home/FeatureRing';
 import { SAMPLE_COMICS, withAbsoluteUrls } from '../config/samples';
 import { INITIAL_PROGRESS, applyProgressEvent } from '../config/generationProgress';
 import { preloadLoadingScene } from './loading3d/capability';
@@ -516,8 +518,8 @@ export default function Hero() {
       </section>
 
       <ExampleGallery samples={SAMPLE_COMICS} onOpen={openSample} t={t} />
-      <HowItWorks t={t} />
-      <FeatureGrid t={t} onOpenTour={() => setTourOpen(true)} />
+      <HowItWorks3D t={t} />
+      <FeatureRing t={t} onOpenTour={() => setTourOpen(true)} />
       <ClosingCta t={t} onStart={focusPrompt} />
     </motion.div>
   );
