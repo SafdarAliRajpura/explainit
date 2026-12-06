@@ -1243,7 +1243,7 @@ export default function ShareStudioModal({
 
             <div className="w-full flex items-center justify-between mb-4 text-xs">
 
-              <span className="font-semibold text-accent uppercase tracking-wider">
+              <span className="font-semibold text-accent-ink uppercase tracking-wider">
 
                 {t('slideOf', { current: currentSlide + 1, total: totalSlides })}
 
@@ -1257,7 +1257,8 @@ export default function ShareStudioModal({
 
             {/* Simulated Carousel Slide Frame */}
 
-            <div className="relative w-full max-w-sm aspect-[4/5]" style={{ perspective: 1600 }}>
+            {/* Stays dark in light mode too, so the preview matches the exported PDF */}
+            <div data-theme="dark" className="relative w-full max-w-sm aspect-[4/5] text-text-primary" style={{ perspective: 1600 }}>
               {/* The next slides peeking out behind, like a stack of cards */}
               {currentSlide < totalSlides - 1 && (
                 <>
@@ -1296,7 +1297,7 @@ export default function ShareStudioModal({
 
               <div className="flex items-center justify-between text-xs pb-2 border-b border-border-dark/60">
 
-                <span className="font-bold text-accent tracking-wide">EXPLAINIT</span>
+                <span className="font-bold text-accent-ink tracking-wide">EXPLAINIT</span>
 
                 <span className="text-text-muted">{currentSlide + 1}/{totalSlides}</span>
 
@@ -1314,7 +1315,7 @@ export default function ShareStudioModal({
 
                   <div className="flex flex-col items-center justify-center h-full px-2 space-y-4">
 
-                    <span className="text-xs uppercase font-bold tracking-widest px-2.5 py-1 rounded-full border border-accent/40 bg-accent/10 text-accent">
+                    <span className="text-xs uppercase font-bold tracking-widest px-2.5 py-1 rounded-full border border-accent/40 bg-accent/10 text-accent-ink">
 
                       {t('stepBreakdown', { count: panelCount })}
 
@@ -1332,7 +1333,7 @@ export default function ShareStudioModal({
 
                     </p>
 
-                    <div className="pt-4 flex items-center gap-1.5 text-xs text-accent font-medium">
+                    <div className="pt-4 flex items-center gap-1.5 text-xs text-accent-ink font-medium">
 
                       <span>{t('swipeToStart')}</span>
 
@@ -1348,7 +1349,7 @@ export default function ShareStudioModal({
 
                   <div className="w-full h-full flex flex-col items-center justify-between">
 
-                    <span className="text-xs font-bold text-accent mb-1 uppercase tracking-wider">
+                    <span className="text-xs font-bold text-accent-ink mb-1 uppercase tracking-wider">
 
                       {t('stepOf', { current: currentSlide, total: panelCount })}
 
@@ -1402,7 +1403,7 @@ export default function ShareStudioModal({
 
                           <div key={i} className="p-2 rounded bg-surface border border-border-dark text-xs text-text-primary">
 
-                            <span className="text-accent font-bold me-1">0{i + 1}</span> {p.caption}
+                            <span className="text-accent-ink font-bold me-1">0{i + 1}</span> {p.caption}
 
                           </div>
 
@@ -1414,7 +1415,7 @@ export default function ShareStudioModal({
 
                     <div className="p-2 rounded bg-accent/10 border border-accent/30 text-center">
 
-                      <p className="text-xs font-semibold text-accent">{t('saveAndShare')}</p>
+                      <p className="text-xs font-semibold text-accent-ink">{t('saveAndShare')}</p>
 
                     </div>
 
@@ -1553,13 +1554,13 @@ export default function ShareStudioModal({
 
                 disabled={isGeneratingPdf}
 
-                className="w-full flex items-center justify-between p-3.5 rounded-xl border border-accent/60 bg-accent/10 hover:bg-accent hover:text-charcoal text-text-primary font-semibold text-sm transition-all duration-300 cursor-pointer shadow-lg group"
+                className="w-full flex items-center justify-between p-3.5 rounded-xl border border-accent/60 bg-accent/10 hover:bg-accent hover:text-on-accent text-text-primary font-semibold text-sm transition-all duration-300 cursor-pointer shadow-lg group"
 
               >
 
                 <div className="flex items-center gap-3">
 
-                  <div className="w-8 h-8 rounded-lg bg-accent/20 group-hover:bg-charcoal/20 flex items-center justify-center text-accent group-hover:text-charcoal transition-colors">
+                  <div className="w-8 h-8 rounded-lg bg-accent/20 group-hover:bg-charcoal/20 flex items-center justify-center text-accent-ink group-hover:text-on-accent transition-colors">
 
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 
@@ -1573,7 +1574,7 @@ export default function ShareStudioModal({
 
                     <p className="leading-snug">{t('downloadPdfCarousel')}</p>
 
-                    <p className="text-xs font-normal text-text-muted group-hover:text-charcoal/80">{t('pdfCarouselDesc', { count: totalSlides })}</p>
+                    <p className="text-xs font-normal text-text-muted group-hover:text-on-accent/80">{t('pdfCarouselDesc', { count: totalSlides })}</p>
 
                   </div>
 
@@ -1617,7 +1618,7 @@ export default function ShareStudioModal({
 
                 <div className="flex items-center gap-3">
 
-                  <div className="w-8 h-8 rounded-lg bg-border-dark flex items-center justify-center text-text-muted group-hover:text-accent transition-colors">
+                  <div className="w-8 h-8 rounded-lg bg-border-dark flex items-center justify-center text-text-muted group-hover:text-accent-ink transition-colors">
 
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 
@@ -1683,7 +1684,7 @@ export default function ShareStudioModal({
 
                   disabled={!postCopy}
 
-                  className="text-xs font-semibold text-accent hover:underline cursor-pointer flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed disabled:no-underline"
+                  className="text-xs font-semibold text-accent-ink hover:underline cursor-pointer flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed disabled:no-underline"
 
                 >
 
@@ -1711,7 +1712,7 @@ export default function ShareStudioModal({
 
                       onClick={() => setCopyReloadKey((k) => k + 1)}
 
-                      className="shrink-0 px-2.5 py-0.5 rounded-full border border-red-400/40 hover:border-accent text-text-primary hover:text-accent font-semibold cursor-pointer transition-colors"
+                      className="shrink-0 px-2.5 py-0.5 rounded-full border border-red-400/40 hover:border-accent text-text-primary hover:text-accent-ink font-semibold cursor-pointer transition-colors"
 
                     >
 
@@ -1723,7 +1724,7 @@ export default function ShareStudioModal({
 
                 )}
 
-                <p className="font-semibold text-accent">{postCopy?.hook}</p>
+                <p className="font-semibold text-accent-ink">{postCopy?.hook}</p>
 
                 <div className="space-y-1 text-text-muted">
 
@@ -1837,7 +1838,7 @@ export default function ShareStudioModal({
 
                       {directPosting ? (
 
-                        <span className="text-accent">{t('postingPanel', { num: currentSlide })}</span>
+                        <span className="text-accent-ink">{t('postingPanel', { num: currentSlide })}</span>
 
                       ) : directPostSuccess ? (
 

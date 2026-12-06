@@ -79,7 +79,7 @@ export function ExampleGallery({ samples, onOpen, t }) {
               <div className="px-1 pb-1">
                 <h3 className="font-semibold text-text-primary text-sm sm:text-base leading-snug">{s.topic}</h3>
                 <p className="mt-1 text-xs text-text-muted truncate">{s.source_citation?.citation_label}</p>
-                <span className="mt-2 sm:mt-3 inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-accent">
+                <span className="mt-2 sm:mt-3 inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-accent-ink">
                   {t('openExample')}
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4 transition-transform group-hover:translate-x-1 rtl:-scale-x-100 rtl:group-hover:-translate-x-1" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
@@ -112,7 +112,7 @@ export function HowItWorks({ t }) {
           <Reveal as="li" key={i} delay={i * 0.12} className="relative rounded-2xl border border-border-dark bg-surface p-6 shadow-card">
             <div className="flex items-center gap-3 mb-4">
               <motion.span
-                className="relative w-11 h-11 rounded-xl bg-accent/12 border border-accent/40 text-accent flex items-center justify-center"
+                className="relative w-11 h-11 rounded-xl bg-accent/12 border border-accent/40 text-accent-ink flex items-center justify-center"
                 whileInView={{ rotateY: [90, 0] }}
                 viewport={{ once: true }}
                 transition={{ ...T.slow, delay: 0.2 + i * 0.12 }}
@@ -155,7 +155,7 @@ export function FeatureGrid({ t, onOpenTour }) {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
         {items.map(([icon, title, body], i) => (
           <Reveal key={icon} delay={(i % 3) * 0.08} className="group rounded-2xl border border-border-dark bg-surface/70 hover:bg-surface hover:border-accent/40 p-5 transition-colors">
-            <span className="w-10 h-10 mb-4 rounded-xl bg-surface-raised border border-border-dark text-accent flex items-center justify-center transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:rotate-[-6deg]">
+            <span className="w-10 h-10 mb-4 rounded-xl bg-surface-raised border border-border-dark text-accent-ink flex items-center justify-center transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:rotate-[-6deg]">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} className="w-5 h-5" aria-hidden="true">{FEATURE_ICONS[icon]}</svg>
             </span>
             <h3 className="font-semibold text-text-primary">{t(title)}</h3>
@@ -172,13 +172,13 @@ export function FeatureGrid({ t, onOpenTour }) {
           <span className="relative h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-border-dark">
             <img src="/tour/poster.jpg" alt="" className="h-full w-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />
             <span className="absolute inset-0 flex items-center justify-center bg-black/30">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-charcoal group-hover:scale-110 transition-transform">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-on-accent group-hover:scale-110 transition-transform">
                 <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5 ms-0.5 rtl:-scale-x-100" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
               </span>
             </span>
           </span>
           <span>
-            <span className="block text-sm font-medium text-text-primary group-hover:text-accent transition-colors">{t('tourButton')}</span>
+            <span className="block text-sm font-medium text-text-primary group-hover:text-accent-ink transition-colors">{t('tourButton')}</span>
             <span className="block text-xs text-text-muted">{t('tourButtonSub')}</span>
           </span>
         </button>
@@ -198,7 +198,7 @@ export function ClosingCta({ t, onStart }) {
           onClick={onStart}
           whileHover={{ scale: 1.03 }}
           whileTap={{ scale: 0.97 }}
-          className="relative mt-7 inline-flex items-center gap-2 h-12 px-7 rounded-xl bg-accent text-charcoal font-semibold cursor-pointer"
+          className="relative mt-7 inline-flex items-center gap-2 h-12 px-7 rounded-xl bg-accent text-on-accent font-semibold cursor-pointer"
         >
           {t('ctaButton')}
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4 rtl:-scale-x-100" aria-hidden="true">

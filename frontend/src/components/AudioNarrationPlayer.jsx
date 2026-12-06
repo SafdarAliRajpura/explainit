@@ -303,7 +303,7 @@ export default function AudioNarrationPlayer({
       {/* Primary Capsule Player */}
       <motion.div 
         layout
-        className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all duration-300 shadow-md ${
+        className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-full border transition-all duration-300 shadow-md ${
           isSpeaking 
             ? 'bg-surface border-accent/60 shadow-[0_0_20px_rgba(232,163,61,0.2)]' 
             : 'bg-surface border-border-dark hover:border-border-dark/80'
@@ -314,8 +314,8 @@ export default function AudioNarrationPlayer({
           onClick={handleTogglePlay}
           className={`flex items-center justify-center w-7 h-7 rounded-full cursor-pointer transition-all ${
             isSpeaking && !isPaused
-              ? 'bg-accent text-charcoal shadow-[0_0_10px_rgba(232,163,61,0.5)]'
-              : 'bg-border-dark text-accent hover:bg-accent hover:text-charcoal'
+              ? 'bg-accent text-on-accent shadow-[0_0_10px_rgba(232,163,61,0.5)]'
+              : 'bg-border-dark text-accent-ink hover:bg-accent hover:text-on-accent'
           }`}
           title={isSpeaking && !isPaused ? t('pauseNarration') : isSpeaking ? t('resumeNarration') : t('playNarration')}
           aria-label={isSpeaking && !isPaused ? t('pauseNarration') : isSpeaking ? t('resumeNarration') : t('playNarration')}
@@ -335,7 +335,7 @@ export default function AudioNarrationPlayer({
         {/* Animated Sound Wave Equalizer */}
         <div 
           onClick={handleTogglePlay}
-          className="flex items-center gap-1 h-4 cursor-pointer px-1"
+          className="hidden min-[420px]:flex items-center gap-1 h-4 cursor-pointer px-1"
           title={isSpeaking ? (isPaused ? t('paused') : t('narrating')) : t('playNarration')}
           aria-hidden="true"
         >
@@ -367,7 +367,7 @@ export default function AudioNarrationPlayer({
         {/* Status Label */}
         <button 
           onClick={handleTogglePlay}
-          className="text-xs font-medium cursor-pointer text-text-primary hover:text-accent transition-colors hidden sm:inline-block"
+          className="text-xs font-medium cursor-pointer text-text-primary hover:text-accent-ink transition-colors hidden sm:inline-block"
           aria-live="polite"
         >
           {isTranslating && language?.code !== 'en'
@@ -383,7 +383,7 @@ export default function AudioNarrationPlayer({
         <div className="relative border-l border-border-dark/60 pl-2 ml-0.5">
           <button
             onClick={() => setShowSpeedMenu((prev) => !prev)}
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-semibold text-accent hover:bg-border-dark cursor-pointer transition-colors"
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-semibold text-accent-ink hover:bg-border-dark cursor-pointer transition-colors"
             title={t('speed')}
             aria-label={`${t('speed')}: ${playbackRate}x`}
             aria-haspopup="true"
@@ -391,7 +391,7 @@ export default function AudioNarrationPlayer({
           >
             <span>{playbackRate}x</span>
             <svg 
-              className={`w-2.5 h-2.5 text-text-muted transition-transform duration-200 ${showSpeedMenu ? 'rotate-180 text-accent' : ''}`} 
+              className={`w-2.5 h-2.5 text-text-muted transition-transform duration-200 ${showSpeedMenu ? 'rotate-180 text-accent-ink' : ''}`} 
               fill="none" 
               stroke="currentColor" 
               viewBox="0 0 24 24"
@@ -422,7 +422,7 @@ export default function AudioNarrationPlayer({
                       }}
                       className={`w-full text-center px-2 py-1 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
                         playbackRate === rate
-                          ? 'bg-accent text-charcoal'
+                          ? 'bg-accent text-on-accent'
                           : 'text-text-muted hover:bg-border-dark hover:text-text-primary'
                       }`}
                     >
@@ -440,7 +440,7 @@ export default function AudioNarrationPlayer({
           onClick={() => setAutoAdvance((prev) => !prev)}
           className={`flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
             autoAdvance 
-              ? 'border-accent/40 bg-accent/10 text-accent' 
+              ? 'border-accent/40 bg-accent/10 text-accent-ink' 
               : 'border-border-dark text-text-muted/60 hover:text-text-muted'
           }`}
           title={autoAdvance ? t('autoAdvanceOn') : t('autoAdvanceOff')}

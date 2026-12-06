@@ -29,7 +29,7 @@ function FormattedMessage({ text }) {
         if (trimmed.startsWith('### ') || trimmed.startsWith('## ')) {
           const headingText = trimmed.replace(/^#{2,3}\s+/, '');
           return (
-            <h4 key={bIdx} className="font-semibold text-accent text-sm tracking-wide pt-1">
+            <h4 key={bIdx} dir="auto" className="font-semibold text-accent-ink text-sm tracking-wide pt-1">
               {headingText}
             </h4>
           );
@@ -44,8 +44,8 @@ function FormattedMessage({ text }) {
           return (
             <ul key={bIdx} className="space-y-1.5 pl-2">
               {items.map((item, iIdx) => (
-                <li key={iIdx} className="flex items-start gap-2 text-text-primary/90">
-                  <span className="text-accent text-xs mt-1 shrink-0">●</span>
+                <li key={iIdx} dir="auto" className="flex items-start gap-2 text-text-primary/90">
+                  <span className="text-accent-ink text-xs mt-1 shrink-0">●</span>
                   <span>{renderInlineFormatting(item)}</span>
                 </li>
               ))}
@@ -62,8 +62,8 @@ function FormattedMessage({ text }) {
           return (
             <ol key={bIdx} className="space-y-1.5 pl-2">
               {items.map((item, iIdx) => (
-                <li key={iIdx} className="flex items-start gap-2 text-text-primary/90">
-                  <span className="text-accent font-mono text-xs mt-0.5 shrink-0">{iIdx + 1}.</span>
+                <li key={iIdx} dir="auto" className="flex items-start gap-2 text-text-primary/90">
+                  <span className="text-accent-ink font-mono text-xs mt-0.5 shrink-0">{iIdx + 1}.</span>
                   <span>{renderInlineFormatting(item)}</span>
                 </li>
               ))}
@@ -75,7 +75,7 @@ function FormattedMessage({ text }) {
         if (trimmed.startsWith('>') || trimmed.startsWith('💡') || trimmed.startsWith('🔍') || trimmed.startsWith('⚠️')) {
           const calloutText = trimmed.replace(/^>\s*/, '');
           return (
-            <div key={bIdx} className="p-3 rounded-xl bg-accent/10 border border-accent/25 text-text-primary text-xs leading-relaxed my-2">
+            <div key={bIdx} dir="auto" className="p-3 rounded-xl bg-accent/10 border border-accent/25 text-text-primary text-xs leading-relaxed my-2">
               {renderInlineFormatting(calloutText)}
             </div>
           );
@@ -83,7 +83,7 @@ function FormattedMessage({ text }) {
 
         // Standard paragraph
         return (
-          <p key={bIdx} className="text-text-primary/90">
+          <p key={bIdx} dir="auto" className="text-text-primary/90">
             {renderInlineFormatting(trimmed)}
           </p>
         );
@@ -102,7 +102,7 @@ function renderInlineFormatting(rawText) {
   return parts.map((part, idx) => {
     if (part.startsWith('`') && part.endsWith('`')) {
       return (
-        <code key={idx} className="px-1.5 py-0.5 rounded bg-surface-raised text-accent font-mono text-xs border border-border-dark">
+        <code key={idx} className="px-1.5 py-0.5 rounded bg-surface-raised text-accent-ink font-mono text-xs border border-border-dark">
           {part.slice(1, -1)}
         </code>
       );
@@ -388,7 +388,7 @@ export default function PanelTutorDrawer({
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="shrink-0 whitespace-nowrap text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-accent/20 text-accent border border-accent/40">
+                    <span className="shrink-0 whitespace-nowrap text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-accent/20 text-accent-ink border border-accent/40">
                       {t('panelOf', { current: panelNum, total: totalPanels })}
                     </span>
                     {grounded && sourceCitation?.url && (
@@ -396,14 +396,14 @@ export default function PanelTutorDrawer({
                         href={sourceCitation.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-xs text-text-muted hover:text-accent underline transition-colors"
+                        className="text-xs text-text-muted hover:text-accent-ink underline transition-colors"
                         title={sourceCitation.title || t('sourceLink')}
                       >
                         {t('sourceLink')} ↗
                       </a>
                     )}
                   </div>
-                  <p className="mt-1 text-text-primary/90 font-fraunces text-sm leading-snug line-clamp-2">
+                  <p dir="auto" className="mt-1 text-text-primary/90 font-fraunces text-sm leading-snug line-clamp-2">
                     {panelCaption}
                   </p>
                   <p className="text-xs text-text-muted truncate">{topic}</p>
@@ -437,12 +437,12 @@ export default function PanelTutorDrawer({
                         {isAssistant ? (
                           <>
                             <TutorAvatar small />
-                            <span className="text-xs font-semibold text-accent tracking-wide">
+                            <span className="text-xs font-semibold text-accent-ink tracking-wide">
                               {t('aiTutor')}
                             </span>
                           </>
                         ) : (
-                          <span className="text-xs font-semibold text-accent ms-auto">
+                          <span className="text-xs font-semibold text-accent-ink ms-auto">
                             {t('you')}
                           </span>
                         )}
@@ -460,10 +460,10 @@ export default function PanelTutorDrawer({
                             key={fIdx}
                             onClick={() => handleSend(followup)}
                             disabled={isLoading}
-                            className="text-start text-xs px-2.5 py-1 rounded-full bg-surface-raised hover:bg-accent/15 border border-border-dark hover:border-accent/40 text-text-muted hover:text-accent transition-all cursor-pointer shadow-sm flex items-center gap-1.5 group"
+                            className="text-start text-xs px-2.5 py-1 rounded-full bg-surface-raised hover:bg-accent/15 border border-border-dark hover:border-accent/40 text-text-muted hover:text-accent-ink transition-all cursor-pointer shadow-sm flex items-center gap-1.5 group"
                           >
-                            <svg viewBox="0 0 20 20" fill="currentColor" className="w-3 h-3 text-accent shrink-0 rtl:-scale-x-100" aria-hidden="true"><path d="M3.5 10a.75.75 0 01.75-.75h9.69l-3.22-3.22a.75.75 0 111.06-1.06l4.5 4.5a.75.75 0 010 1.06l-4.5 4.5a.75.75 0 11-1.06-1.06l3.22-3.22H4.25A.75.75 0 013.5 10z" /></svg>
-                            <span>{followup}</span>
+                            <svg viewBox="0 0 20 20" fill="currentColor" className="w-3 h-3 text-accent-ink shrink-0 rtl:-scale-x-100" aria-hidden="true"><path d="M3.5 10a.75.75 0 01.75-.75h9.69l-3.22-3.22a.75.75 0 111.06-1.06l4.5 4.5a.75.75 0 010 1.06l-4.5 4.5a.75.75 0 11-1.06-1.06l3.22-3.22H4.25A.75.75 0 013.5 10z" /></svg>
+                            <span dir="auto">{followup}</span>
                           </button>
                         ))}
                       </div>
@@ -504,7 +504,7 @@ export default function PanelTutorDrawer({
                   )}
                   <button
                     onClick={() => handleSend(null, activeError)}
-                    className="self-start px-3 py-1 rounded-full border border-red-400/40 hover:border-accent text-text-primary hover:text-accent font-semibold transition-colors cursor-pointer"
+                    className="self-start px-3 py-1 rounded-full border border-red-400/40 hover:border-accent text-text-primary hover:text-accent-ink font-semibold transition-colors cursor-pointer"
                   >
                     {t('retry')}
                   </button>
@@ -525,7 +525,7 @@ export default function PanelTutorDrawer({
                     key={sIdx}
                     onClick={() => handleSend(t(sug.promptKey))}
                     disabled={isLoading}
-                    className="shrink-0 whitespace-nowrap text-xs px-3 py-2 rounded-xl bg-surface-raised hover:bg-accent/15 border border-border-dark hover:border-accent/40 text-text-primary hover:text-accent font-medium transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                    className="shrink-0 whitespace-nowrap text-xs px-3 py-2 rounded-xl bg-surface-raised hover:bg-accent/15 border border-border-dark hover:border-accent/40 text-text-primary hover:text-accent-ink font-medium transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <span aria-hidden="true">{sug.icon}</span>
                     <span>{t(sug.labelKey)}</span>
@@ -568,7 +568,7 @@ export default function PanelTutorDrawer({
                   type="submit"
                   disabled={!input.trim() || isLoading}
                   whileTap={{ scale: 0.92 }}
-                  className="h-11 w-11 sm:w-auto sm:px-4 rounded-2xl bg-accent disabled:opacity-40 disabled:cursor-not-allowed text-charcoal font-semibold text-sm flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shrink-0"
+                  className="h-11 w-11 sm:w-auto sm:px-4 rounded-2xl bg-accent disabled:opacity-40 disabled:cursor-not-allowed text-on-accent font-semibold text-sm flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shrink-0"
                   title={t('sendQuestion')}
                   aria-label={t('send')}
                 >

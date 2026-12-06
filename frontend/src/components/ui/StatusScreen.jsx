@@ -78,7 +78,7 @@ function ActionButton({ action, primary }) {
       whileTap={{ scale: 0.97 }}
       transition={T.fast}
       className={primary
-        ? 'inline-flex items-center justify-center gap-2 px-7 py-3 rounded-xl bg-accent text-charcoal font-semibold text-sm shadow-glow cursor-pointer'
+        ? 'inline-flex items-center justify-center gap-2 px-7 py-3 rounded-xl bg-accent text-on-accent font-semibold text-sm shadow-glow cursor-pointer'
         : 'inline-flex items-center justify-center gap-2 px-7 py-3 rounded-xl border border-border-dark bg-surface text-text-primary text-sm font-medium hover:border-text-muted cursor-pointer transition-colors'}
     >
       {action.icon}
@@ -99,7 +99,7 @@ export default function StatusScreen({ kind = 'error', eyebrow, title, message, 
     >
       <Picture kind={kind} />
       {eyebrow && (
-        <p className={`mt-8 text-xs font-semibold tracking-[0.2em] uppercase ${kind === 'error' ? 'text-red-400' : 'text-accent'}`}>
+        <p className={`mt-8 text-xs font-semibold tracking-[0.2em] uppercase ${kind === 'error' ? 'text-red-400' : 'text-accent-ink'}`}>
           {eyebrow}
         </p>
       )}

@@ -10,6 +10,8 @@
   --color-text-primary: #F2F1ED;
   --color-text-muted: #8B8D93;
   --color-accent: #E8A33D;
+  --color-accent-ink: #E8A33D;   /* amber used as text: darker in light mode so it stays readable */
+  --color-on-accent: #0B0C0E;    /* text on amber fills */
   --font-fraunces: 'Fraunces', serif;
   --font-inter: 'Inter', sans-serif;
 
@@ -21,6 +23,112 @@
   /* Motion (mirrors src/config/motion.js for CSS transitions) */
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-soft: cubic-bezier(0.55, 0, 1, 0.45);
+}
+
+/* ── Light mode ──
+   The same tokens with a warm paper palette. <html data-theme> is set before the first
+   render (config/theme.js). Anything that must stay dark in both modes (the LinkedIn slide
+   preview, which matches the exported PDF) sets data-theme="dark" on itself. */
+[data-theme='light'] {
+  --color-charcoal: #F7F3EA;
+  --color-surface: #FFFDF8;
+  --color-surface-raised: #F0EADC;
+  --color-border-soft: #E9E2D2;
+  --color-border-dark: #DDD3BF;
+  --color-text-primary: #1C1A17;
+  --color-text-muted: #635D52;
+  --color-accent: #E8A33D;
+  --color-accent-ink: #9A5806;
+  --color-on-accent: #0B0C0E;
+  /* status colours, darker so they read on paper */
+  --color-red-200: #9F2A2F;
+  --color-red-300: #B23136;
+  --color-red-400: #C0393E;
+  --color-green-300: #1B7C45;
+  --color-green-400: #1F8A4D;
+  --shadow-card: 0 1px 2px rgb(60 45 20 / 0.08), 0 4px 16px rgb(60 45 20 / 0.08);
+  --shadow-raised: 0 10px 30px rgb(60 45 20 / 0.14), 0 2px 6px rgb(60 45 20 / 0.08);
+  --shadow-glow: 0 0 32px rgb(232 163 61 / 0.28);
+  color-scheme: light;
+}
+[data-theme='dark'] {
+  --color-charcoal: #0B0C0E;
+  --color-surface: #15171A;
+  --color-surface-raised: #1C1F26;
+  --color-border-soft: #20232A;
+  --color-border-dark: #262930;
+  --color-text-primary: #F2F1ED;
+  --color-text-muted: #8B8D93;
+  --color-accent: #E8A33D;
+  --color-accent-ink: #E8A33D;
+  --color-on-accent: #0B0C0E;
+  --color-red-200: oklch(88.5% 0.062 18.334);
+  --color-red-300: oklch(80.8% 0.114 19.571);
+  --color-red-400: oklch(70.4% 0.191 22.216);
+  --color-green-300: oklch(87.1% 0.15 154.449);
+  --color-green-400: oklch(79.2% 0.209 151.711);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px rgb(0 0 0 / 0.25);
+  --shadow-raised: 0 8px 24px rgb(0 0 0 / 0.4), 0 2px 6px rgb(0 0 0 / 0.3);
+  --shadow-glow: 0 0 32px rgb(232 163 61 / 0.18);
+  color-scheme: dark;
+}
+
+/* ── Theme switch, "lights" (config/themeSwitch.js) ──
+   To light: warm light blooms out of the toggle, edged with a rim of amber.
+   To dark: the lit page shrinks back into it. */
+@property --switch-reveal {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes lights-on {
+  from { --switch-reveal: 0px; }
+  to   { --switch-reveal: var(--switch-r); }
+}
+@keyframes lights-off {
+  from { --switch-reveal: var(--switch-r); }
+  to   { --switch-reveal: 0px; }
+}
+html[data-theme-switch]::view-transition-old(root),
+html[data-theme-switch]::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+/* the thin gap between the lit page and the dark page glows amber */
+html[data-theme-switch]::view-transition-image-pair(root) {
+  background: #F0BE6E;
+}
+/* the lit page: inside the circle of light */
+html[data-theme-switch='to-light']::view-transition-new(root),
+html[data-theme-switch='to-dark']::view-transition-old(root) {
+  z-index: 2;
+  -webkit-mask-image: radial-gradient(circle at var(--switch-x) var(--switch-y), #000 calc(var(--switch-reveal) - 85px), transparent calc(var(--switch-reveal) - 30px));
+  mask-image: radial-gradient(circle at var(--switch-x) var(--switch-y), #000 calc(var(--switch-reveal) - 85px), transparent calc(var(--switch-reveal) - 30px));
+}
+/* the dark page: outside it */
+html[data-theme-switch='to-light']::view-transition-old(root),
+html[data-theme-switch='to-dark']::view-transition-new(root) {
+  -webkit-mask-image: radial-gradient(circle at var(--switch-x) var(--switch-y), transparent calc(var(--switch-reveal) - 42px), #000 calc(var(--switch-reveal) + 10px));
+  mask-image: radial-gradient(circle at var(--switch-x) var(--switch-y), transparent calc(var(--switch-reveal) - 42px), #000 calc(var(--switch-reveal) + 10px));
+}
+html[data-theme-switch='to-light']::view-transition-old(root),
+html[data-theme-switch='to-light']::view-transition-new(root) {
+  animation: lights-on var(--switch-ms) cubic-bezier(0.55, 0, 0.25, 1) both;
+}
+html[data-theme-switch='to-dark']::view-transition-old(root),
+html[data-theme-switch='to-dark']::view-transition-new(root) {
+  animation: lights-off var(--switch-ms) cubic-bezier(0.6, 0, 0.35, 1) both;
+}
+/* The sun / moon turns in as the theme changes */
+@keyframes icon-turn {
+  from { opacity: 0; transform: rotate(-110deg) scale(0.4); }
+  to   { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }
 
 /* ── Base ── */

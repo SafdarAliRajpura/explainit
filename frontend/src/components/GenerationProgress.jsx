@@ -110,7 +110,7 @@ function StepIcon({ state, reduceMotion }) {
       <motion.span
         initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
-        className="flex h-6 w-6 items-center justify-center rounded-full bg-accent/15 text-accent ring-1 ring-accent/40 text-xs font-bold"
+        className="flex h-6 w-6 items-center justify-center rounded-full bg-accent/15 text-accent-ink ring-1 ring-accent/40 text-xs font-bold"
         aria-hidden="true"
       >
         !
@@ -186,7 +186,7 @@ export default function GenerationProgress({ progress, topic, onOpenTour, finish
         {/* Header: what is being made, and for how long */}
         <div className="flex items-start justify-between gap-4 border-b border-border-dark px-6 py-5">
           <div className="min-w-0">
-            <p className="text-xs uppercase tracking-[0.2em] text-accent font-semibold">{t('progressHeading')}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-accent-ink font-semibold">{t('progressHeading')}</p>
             <p className="mt-1 truncate font-fraunces text-xl text-text-primary">{topic}</p>
           </div>
           <span className="shrink-0 rounded-md border border-border-dark bg-charcoal px-2 py-1 font-mono text-xs tabular-nums text-text-muted" aria-hidden="true">
@@ -218,7 +218,7 @@ export default function GenerationProgress({ progress, topic, onOpenTour, finish
                     exit={reduceMotion ? undefined : { opacity: 0, y: -6, filter: 'blur(3px)' }}
                     transition={T.base}
                     className={`text-sm md:text-base ${
-                      step.state === 'pending' ? 'text-text-muted/60' : step.state === 'warn' ? 'text-accent' : 'text-text-primary'
+                      step.state === 'pending' ? 'text-text-muted/60' : step.state === 'warn' ? 'text-accent-ink' : 'text-text-primary'
                     }`}
                   >
                     {step.label}
@@ -262,7 +262,7 @@ export default function GenerationProgress({ progress, topic, onOpenTour, finish
           <span className="relative h-12 w-20 shrink-0 overflow-hidden rounded-lg border border-border-dark">
             <img src="/tour/poster.jpg" alt="" className="h-full w-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />
             <span className="absolute inset-0 flex items-center justify-center bg-black/30">
-              <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5 text-accent rtl:-scale-x-100" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
+              <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5 text-accent-ink rtl:-scale-x-100" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
             </span>
           </span>
           <span className="text-sm text-text-muted group-hover:text-text-primary transition-colors">{t('tourWhileWaiting')}</span>
