@@ -105,16 +105,20 @@ async def add_cache_control_headers(request, call_next):
         response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
+LOCAL_ORIGINS = [
+    "http://localhost:5173",
+    "http://localhost:5174",
+    "http://localhost:4173",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:5174",
+    "http://127.0.0.1:4173",
+]
+# A deployed frontend adds its address here, e.g. ALLOWED_ORIGINS=https://explainit.vercel.app
+EXTRA_ORIGINS = [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://localhost:5174",
-        "http://localhost:4173",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:5174",
-        "http://127.0.0.1:4173",
-    ],
+    allow_origins=LOCAL_ORIGINS + EXTRA_ORIGINS,
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
@@ -807,7 +811,7 @@ def require_app_client(request: Request):
     """
     CSRF guard for endpoints that publish to LinkedIn. A cross-site form or <img>
     cannot attach a custom header, and a cross-origin fetch() that does must first
-    pass the CORS preflight, which only the local frontend origins pass.
+    pass the CORS preflight, which only the allowed frontend origins pass.
     """
     if request.headers.get(CLIENT_HEADER_NAME) != CLIENT_HEADER_VALUE:
         raise HTTPException(status_code=403, detail="Missing or invalid client header.")

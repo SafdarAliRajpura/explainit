@@ -221,6 +221,9 @@ WIKIPEDIA_CONTACT=you@example.com
 LINKEDIN_CLIENT_ID=your_linkedin_client_id
 LINKEDIN_CLIENT_SECRET=your_linkedin_client_secret
 LINKEDIN_REDIRECT_URI=http://localhost:8000/auth/linkedin/callback
+
+# Only when the frontend is deployed: its address(es), comma-separated
+ALLOWED_ORIGINS=https://your-frontend.vercel.app
 ```
 
 > **Free-tier note:** panels are drawn with `gemini-3.5-flash`, which the Gemini free tier allows only about 20 times a day (3 per explainer). After that, panels are drawn by the lite models automatically: still comic-style, just simpler. The backend reads Google's retry time and stops asking the rate-limited model until then.
@@ -301,6 +304,35 @@ npm run build            # code-split production build
 ```
 
 ---
+
+## ☁️ Deployment
+
+The frontend and backend deploy separately.
+
+**Backend (FastAPI).** Use a host with at least 1 GB of RAM, because document uploads load the MiniLM embedding model with PyTorch. Free 512 MB plans tend to run out of memory.
+
+- Root directory: `backend`
+- Build: `pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu` (CPU-only PyTorch keeps the install small)
+- Start: `uvicorn main:app --host 0.0.0.0 --port $PORT`
+- Environment: `GOOGLE_API_KEY`, `ALLOWED_ORIGINS` set to the frontend's address, plus the optional `WIKIPEDIA_CONTACT` and LinkedIn values
+
+Generated panels (`data/images`) and the uploaded-notes index (`data/faiss_index`) live on local disk, so on hosts without a persistent disk they reset when the server restarts.
+
+**Frontend (Vite + React) on Vercel.**
+
+- Root directory: `frontend` (Vercel detects Vite)
+- Environment: `VITE_API_BASE_URL` set to the backend's address, for example `https://explainit-api.onrender.com`
+
+## 👥 Team
+
+ExplainIT is our final-year capstone at L.J. University, built by a team of four:
+
+| Member | Role |
+|---|---|
+| **Zeba Zaveri** | Team lead, QA |
+| **Safdar Ali Rajpura** | Frontend (React, Vite, Tailwind) |
+| **Riya Sharma** | Backend |
+| **Vivek Adwani** | QA |
 
 ## 📄 License
 This project is open-source under the [MIT License](LICENSE).
